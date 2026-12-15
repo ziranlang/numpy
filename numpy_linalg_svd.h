@@ -2,157 +2,12 @@
 #define ZIRAN_NUMPY_LINALG_SVD_H
 #include "numpy_linalg_dense.h"
 
-static void la_rotate(double complex *a, int rows, int cols, int i, int j, double c,
-                      double complex s) {
-  for (int r = 0; r < rows; r++) {
-    double complex x = a[r * cols + i], y = a[r * cols + j];
-    a[r * cols + i] = c * x - conj(s) * y;
-    a[r * cols + j] = s * x + c * y;
-  }
-}
-
-static double la_tangent(double delta, double off) {
-  double tau = delta / (2 * off);
-  return copysign(1.0, tau) / (fabs(tau) + hypot(1, tau));
-}
-
-/* Complete null singular subspaces from canonical basis vectors. Two passes
- * of modified Gram-Schmidt keep the new columns orthogonal to the range. */
-static void la_complete(double complex *a, int rows, int cols, int start) {
-  int basis = 0;
-  for (int j = start; j < cols; j++) {
-    double length = 0;
-    while (basis < rows && length <= sqrt(DBL_EPSILON)) {
-      for (int i = 0; i < rows; i++) {
-        a[i * cols + j] = i == basis;
-      }
-      basis++;
-      for (int pass = 0; pass < 2; pass++) {
-        for (int k = 0; k < j; k++) {
-          double complex dot = 0;
-          for (int i = 0; i < rows; i++) {
-            dot += a[i * cols + j] * conj(a[i * cols + k]);
-          }
-          for (int i = 0; i < rows; i++) {
-            a[i * cols + j] -= dot * a[i * cols + k];
-          }
-        }
-      }
-      length = 0;
-      for (int i = 0; i < rows; i++) {
-        length = hypot(length, cabs(a[i * cols + j]));
-      }
-    }
-    if (length > 0) {
-      for (int i = 0; i < rows; i++) {
-        a[i * cols + j] /= length;
-      }
-    }
-  }
-}
-
-/* One-sided Jacobi orthogonalizes columns directly, avoiding the loss of
- * relative accuracy from taking eigenvalues of the normal equations. For a
- * wide input work on its conjugate transpose and exchange the two singular bases. */
-static int la_jacobi_svd(const double complex *a, int m, int n, double *s,
+static int la_factor_svd(const double complex *a, int m, int n, double *s,
                          double complex *u, double complex *v, int full) {
-  int rows = la_max(m, n), cols = la_min(m, n), stride = full ? rows : cols;
-  double complex *x = m >= n ? u : v, *y = m >= n ? v : u;
-  int vectors = x != NULL;
-  if (!vectors) {
-    stride = cols;
-    x = la_zbuffer(la_mul(rows, cols));
-  }
-  if (y) {
-    la_zeye(y, cols);
-  }
-  double scale = 0;
-  for (int i = 0; i < m * n; i++) {
-    if (!isfinite(cabs(a[i]))) {
-      if (!vectors) {
-        free(x);
-      }
-      return 0;
-    }
-    scale = fmax(scale, cabs(a[i]));
-  }
-  if (!scale) {
-    scale = 1;
-  }
-  for (int i = 0; i < rows; i++) {
-    for (int j = 0; j < cols; j++) {
-      x[i * stride + j] =
-          la_quotient(m >= n ? a[i * n + j] : conj(a[j * n + i]), scale);
-    }
-  }
-  int done = 0;
-  for (int sweep = 0; sweep < 80 && !done; sweep++) {
-    done = 1;
-    for (int p = 0; p < cols; p++) {
-      for (int q = p + 1; q < cols; q++) {
-        double aa = 0, bb = 0;
-        double complex ab = 0;
-        for (int i = 0; i < rows; i++) {
-          double complex h = x[i * stride + p], k = x[i * stride + q];
-          aa += creal(conj(h) * h);
-          bb += creal(conj(k) * k);
-          ab += conj(h) * k;
-        }
-        if (cabs(ab) <= DBL_EPSILON * sqrt(aa) * sqrt(bb) * rows || !aa || !bb) {
-          continue;
-        }
-        double t = la_tangent(bb - aa, cabs(ab)), c = 1 / hypot(1, t);
-        double complex rotation = c * t * la_quotient(ab, cabs(ab));
-        la_rotate(x, rows, stride, p, q, c, rotation);
-        if (y) {
-          la_rotate(y, cols, cols, p, q, c, rotation);
-        }
-        done = 0;
-      }
-    }
-  }
-  for (int j = 0; j < cols; j++) {
-    double norm = 0;
-    for (int i = 0; i < rows; i++) {
-      norm = hypot(norm, cabs(x[i * stride + j]));
-    }
-    s[j] = norm * scale;
-    if (vectors && norm) {
-      for (int i = 0; i < rows; i++) {
-        x[i * stride + j] /= norm;
-      }
-    }
-  }
-  for (int j = 0; j < cols; j++) {
-    int k = j;
-    for (int i = j + 1; i < cols; i++) {
-      if (s[i] > s[k]) {
-        k = i;
-      }
-    }
-    if (k == j) {
-      continue;
-    }
-    la_swap(s + j, s + k);
-    if (vectors) {
-      for (int i = 0; i < rows; i++) {
-        la_zswap(&x[i * stride + j], &x[i * stride + k]);
-      }
-      for (int i = 0; i < cols; i++) {
-        la_zswap(&y[i * cols + j], &y[i * cols + k]);
-      }
-    }
-  }
-  if (vectors) {
-    int r = cols;
-    while (r && !s[r - 1]) {
-      r--;
-    }
-    la_complete(x, rows, stride, r);
-  } else {
-    free(x);
-  }
-  return done;
+  double complex *work = u ? NULL : la_zbuffer(la_mul(m, n));
+  int ok = ziran_la_jacobi_svd(a, m, n, s, u, v, full, work);
+  free(work);
+  return ok;
 }
 
 static double la_matrix_measure(const double complex *a, int m, int n, zx_value order) {
@@ -172,7 +27,7 @@ static double la_matrix_measure(const double complex *a, int m, int n, zx_value 
       py_throw("ValueError", "empty singular value array");
     }
     double *s = la_buffer(k);
-    if (!la_jacobi_svd(a, m, n, s, NULL, NULL, 0)) {
+    if (!la_factor_svd(a, m, n, s, NULL, NULL, 0)) {
       free(s);
       la_fail("SVD did not converge");
     }
@@ -372,7 +227,7 @@ static zx_value la_spectral(zx_value ctx, zx_value args) {
       double ld;
       double complex *inv = la_zbuffer(n * n);
       double norm = la_matrix_measure(matrix, m, n, tol);
-      la_zeye(inv, n);
+      ziran_la_zeye(inv, n);
       int ok = cabs(la_eliminate(matrix, n, inv, n, &ld)) != 0;
       la_set(out, z, ok ? norm * la_matrix_measure(inv, n, n, tol) : INFINITY);
       free(matrix);
@@ -382,7 +237,7 @@ static zx_value la_spectral(zx_value ctx, zx_value args) {
     double *s = la_buffer(k);
     double complex *u = vectors ? la_zbuffer(la_mul(m, uc)) : NULL,
                    *v = vectors ? la_zbuffer(la_mul(n, vc)) : NULL;
-    if (!la_jacobi_svd(matrix, m, n, s, u, v, full)) {
+    if (!la_factor_svd(matrix, m, n, s, u, v, full)) {
       free(matrix);
       free(s);
       free(u);
@@ -419,29 +274,17 @@ static zx_value la_spectral(zx_value ctx, zx_value args) {
       }
     } else if (op == LA_PINV || op == LA_LSTSQ) {
       double complex *pinv = la_zbuffer(n * m);
-      for (int i = 0; i < n; i++) {
-        for (int j = 0; j < m; j++) {
-          for (int l = 0; l < rank; l++) {
-            pinv[i * m + j] += la_quotient(v[i * k + l] * conj(u[j * k + l]), s[l]);
-          }
-        }
-      }
+      ziran_la_pinv(u, s, v, m, n, rank, pinv);
       if (op == LA_PINV) {
         la_zstore(out, z * m * n, pinv, m * n, nonreal);
       } else {
         double complex *y = la_zcopy(b.data, 0, b.size, &nonreal),
                        *x = la_zbuffer(la_mul(n, rhs));
         double *res = la_buffer(rhs);
-        la_mm(pinv, y, x, n, m, rhs);
+        ziran_la_mm(pinv, y, x, n, m, rhs);
         int nr = m > n && rank == n ? rhs : 0;
-        for (int j = 0; j < nr; j++) {
-          for (int i = 0; i < m; i++) {
-            double complex err = -y[i * rhs + j];
-            for (int l = 0; l < n; l++) {
-              err += matrix[i * n + l] * x[l * rhs + j];
-            }
-            res[j] += creal(conj(err) * err);
-          }
+        if (nr) {
+          ziran_la_residuals(matrix, x, y, m, n, rhs, res);
         }
         zx_value solution = zxv_array();
         la_zstore(solution, 0, x, n * rhs, nonreal);

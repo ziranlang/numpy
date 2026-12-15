@@ -1,3 +1,5 @@
+#include "../statistics/moments.h"
+
 /* Real-valued signal processing. Kernel reversal distinguishes convolution
  * from correlation. Centering is relative to the length of the shorter input. */
 static Value np_convolution(Value a, Value b, Value mode, int corr) {
@@ -30,7 +32,7 @@ static Value np_convolution(Value a, Value b, Value mode, int corr) {
 }
 
 static Value np_covariance(Value x, Value y, int rowvar, int ddof, int normalize) {
-  Value rows = zx_array(), out = zx_array(), means = zx_array();
+  Value rows = zx_array(), out = zx_array();
   int width = 0;
   for (int i = 0; i < 2; i++) {
     Value a = i ? y : x;
@@ -48,38 +50,31 @@ static Value np_covariance(Value x, Value y, int rowvar, int ddof, int normalize
         py_throw("ValueError", "sample sizes differ");
       }
       width = zx_length(r);
-      double sum = 0;
-      for (int k = 0; k < width; k++) {
-        sum += np_at(r, k);
-      }
-      zx_method(means, "push", sum / width);
       zx_method(rows, "push", r);
     }
   }
-  int count = zx_length(rows);
-  for (int i = 0; i < count; i++) {
-    for (int j = 0; j < count; j++) {
-      double v = 0;
-      for (int k = 0; k < width; k++) {
-        v += (np_at(zx_get(rows, i), k) - np_at(means, i)) *
-             (np_at(zx_get(rows, j), k) - np_at(means, j));
-      }
-      zx_set(out, i * count + j, width <= ddof ? NAN : v / (width - ddof));
+  size_t count = zx_length(rows);
+  size_t stride = count + (size_t)width + 1;
+  if (stride < count || (count && stride > SIZE_MAX / sizeof(double) / count)) {
+    py_throw("MemoryError", "covariance matrix is too large");
+  }
+  double *data = malloc((count ? count * stride : 1) * sizeof(double));
+  if (!data) {
+    py_throw("MemoryError", "cannot allocate covariance matrix");
+  }
+  double *means = data + count * width, *matrix = means + count;
+  for (size_t i = 0; i < count; i++) {
+    Value row = zx_get(rows, i);
+    for (int j = 0; j < width; j++) {
+      data[i * width + j] = np_at(row, j);
     }
   }
-  if (normalize) {
-    Value sd = zx_array();
-    for (int i = 0; i < count; i++) {
-      zx_set(sd, i, sqrt(np_at(out, i * count + i)));
-    }
-    for (int i = 0; i < count; i++) {
-      for (int j = 0; j < count; j++) {
-        int p = i * count + j;
-        double r = np_at(out, p) / (np_at(sd, i) * np_at(sd, j));
-        zx_set(out, p, r > 1 ? 1 : r < -1 ? -1 : r);
-      }
-    }
+  ziran_covariance_matrix(data, count, width, (double)width - ddof, normalize, means,
+                          matrix);
+  for (size_t i = 0; i < count * count; i++) {
+    zx_set(out, i, matrix[i]);
   }
+  free(data);
   return count == 1
              ? zx_get(out, 0)
              : np_make(out, py_tuple_from_array(zx_list(count, count)), zx("float64"));

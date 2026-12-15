@@ -1,6 +1,7 @@
 #ifndef ZIRAN_NUMPY_LINALG_DENSE_H
 #define ZIRAN_NUMPY_LINALG_DENSE_H
 #include "numpy_linalg_tensor.h"
+#include "../math/ziran_linalg.h"
 
 static double *la_buffer(int count) {
   double *v = (double *)calloc((size_t)la_max(1, count), sizeof(double));
@@ -23,25 +24,6 @@ static zx_value la_array(const double *a, int rows, int cols) {
   zx_value values = zxv_array();
   la_store(values, 0, a, cols < 0 ? rows : la_mul(rows, cols));
   return la_result(values, cols < 0 ? 1 : 2, d);
-}
-
-static void la_swap(double *x, double *y) {
-  double temp = *x;
-  *x = *y;
-  *y = temp;
-}
-
-static void la_mm(const double complex *a, const double complex *b, double complex *c,
-                  int m, int n, int p) {
-  for (int i = 0; i < m; i++) {
-    for (int j = 0; j < p; j++) {
-      double complex sum = 0;
-      for (int k = 0; k < n; k++) {
-        sum += a[i * n + k] * b[k * p + j];
-      }
-      c[i * p + j] = sum;
-    }
-  }
 }
 
 static double complex *la_zbuffer(int count) {
@@ -70,82 +52,19 @@ static void la_zstore(zx_value data, int from, const double complex *x, int coun
   }
 }
 
-static void la_zeye(double complex *x, int n) {
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      x[i * n + j] = i == j;
-    }
-  }
-}
-
-static void la_zswap(double complex *a, double complex *b) {
-  double complex temp = *a;
-  *a = *b;
-  *b = temp;
-}
-
-/* Avoid squaring the pivot magnitude in complex division. */
-static double complex la_quotient(double complex x, double complex y) {
-  double a = creal(y), b = cimag(y);
-  if (b == 0) {
-    return creal(x) / a + I * (cimag(x) / a);
-  }
-  double scale = fmax(fabs(a), fabs(b));
-  a /= scale;
-  b /= scale;
-  double r = creal(x) / scale, t = cimag(x) / scale, d = a * a + b * b;
-  return (r * a + t * b) / d + I * ((t * a - r * b) / d);
-}
-
-/* Eliminate a and all right hand sides together. The pivot sign and log
- * magnitude remain usable when a direct product would over/underflow. */
+/* The binding owns the pivot workspace. Factor-only calls need no pivots. */
 static double complex la_eliminate(double complex *a, int n, double complex *b,
                                    int cols, double *logdet) {
-  double complex sign = 1;
-  *logdet = 0;
-  for (int k = 0; k < n; k++) {
-    int best = k;
-    for (int i = k + 1; i < n; i++) {
-      if (cabs(a[i * n + k]) > cabs(a[best * n + k])) {
-        best = i;
-      }
-    }
-    if (best != k) {
-      for (int j = k; j < n; j++) {
-        la_zswap(&a[best * n + j], &a[k * n + j]);
-      }
-      for (int j = 0; j < cols; j++) {
-        la_zswap(&b[best * cols + j], &b[k * cols + j]);
-      }
-      sign = -sign;
-    }
-    double complex pivot = a[k * n + k];
-    if (cabs(pivot) == 0) {
-      *logdet = -INFINITY;
-      return 0;
-    }
-    sign *= la_quotient(pivot, cabs(pivot));
-    *logdet += log(cabs(pivot));
-    for (int i = k + 1; i < n; i++) {
-      double complex f = la_quotient(a[i * n + k], pivot);
-      for (int j = k + 1; j < n; j++) {
-        a[i * n + j] -= f * a[k * n + j];
-      }
-      for (int j = 0; j < cols; j++) {
-        b[i * cols + j] -= f * b[k * cols + j];
-      }
-    }
+  int *pivots = cols ? (int *)calloc((size_t)la_max(1, n), sizeof(int)) : NULL;
+  if (cols && !pivots) {
+    py_throw("MemoryError", "cannot allocate pivot workspace");
   }
-  for (int i = n - 1; i >= 0; i--) {
-    for (int j = 0; j < cols; j++) {
-      double complex x = b[i * cols + j];
-      for (int k = i + 1; k < n; k++) {
-        x -= a[i * n + k] * b[k * cols + j];
-      }
-      b[i * cols + j] = la_quotient(x, a[i * n + i]);
-    }
+  double complex phase = ziran_la_lu_factor(a, n, pivots, logdet);
+  if (cols && cabs(phase) != 0) {
+    ziran_la_lu_solve(a, n, pivots, b, cols);
   }
-  return sign;
+  free(pivots);
+  return phase;
 }
 
 static void la_matrix(const LaTensor *a, int square) {
@@ -260,7 +179,7 @@ static zx_value la_tensor_solve(zx_value inverse, zx_value args) {
     m[i] = la_number(value);
   }
   if (inv) {
-    la_zeye(rhs, size);
+    ziran_la_zeye(rhs, size);
   }
   int ok = cabs(la_eliminate(m, size, rhs, cols, &ld)) != 0;
   free(m);
@@ -311,31 +230,14 @@ static zx_value la_square(zx_value ctx, zx_value args) {
     }
     double complex *x = la_zbuffer(size);
     if (op == LA_CHOL) {
-      for (int i = 0; i < n; i++) {
-        for (int j = 0; j <= i; j++) {
-          double complex v = upper ? conj(m[j * n + i]) : m[i * n + j];
-          for (int p = 0; p < j; p++) {
-            v -= x[i * n + p] * conj(x[j * n + p]);
-          }
-          if (i == j && creal(v) <= 0) {
-            free(m);
-            free(x);
-            la_fail("Matrix is not positive definite");
-          }
-          x[i * n + j] = i == j ? sqrt(creal(v)) : la_quotient(v, x[j * n + j]);
-        }
-      }
-      if (upper) {
-        for (int i = 0; i < n; i++) {
-          for (int j = 0; j < i; j++) {
-            x[j * n + i] = conj(x[i * n + j]);
-            x[i * n + j] = 0;
-          }
-        }
+      if (!ziran_la_cholesky(m, n, x, upper)) {
+        free(m);
+        free(x);
+        la_fail("Matrix is not positive definite");
       }
     } else {
-      la_zeye(x, n);
       if (op == LA_INV || exponent < 0) {
+        ziran_la_zeye(x, n);
         if (cabs(la_eliminate(m, n, x, n, &ld)) == 0) {
           free(m);
           free(x);
@@ -349,24 +251,9 @@ static zx_value la_square(zx_value ctx, zx_value args) {
           double complex *z = m;
           m = x;
           x = z;
-          la_zeye(x, n);
         }
         double complex *tmp = la_zbuffer(size);
-        while (p) {
-          if (p % 2) {
-            la_mm(x, m, tmp, n, n, n);
-            double complex *z = x;
-            x = tmp;
-            tmp = z;
-          }
-          p /= 2;
-          if (p) {
-            la_mm(m, m, tmp, n, n, n);
-            double complex *z = m;
-            m = tmp;
-            tmp = z;
-          }
-        }
+        ziran_la_power(m, n, (unsigned)p, x, tmp);
         free(tmp);
       }
     }
@@ -380,61 +267,6 @@ static zx_value la_square(zx_value ctx, zx_value args) {
                          la_result(logs, a.rank - 2, a.dim));
   }
   return result;
-}
-
-/* Householder QR. The lower triangle stores the tails of the reflectors,
- * as needed for the transposed packed representation in raw mode. */
-static void la_householder(double complex *r, int m, int n, double complex *q, int cols,
-                           double complex *tau) {
-  for (int k = 0; k < la_min(m, n); k++) {
-    double tail = 0;
-    for (int i = k + 1; i < m; i++) {
-      tail = hypot(tail, cabs(r[i * n + k]));
-    }
-    double complex x = r[k * n + k];
-    tau[k] = 0;
-    if (!tail && !cimag(x)) {
-      continue;
-    }
-    double beta = -copysign(hypot(cabs(x), tail), creal(x));
-    tau[k] = la_quotient(beta - x, beta);
-    for (int i = k + 1; i < m; i++) {
-      r[i * n + k] = la_quotient(r[i * n + k], x - beta);
-    }
-    r[k * n + k] = beta;
-    for (int j = k + 1; j < n; j++) {
-      double complex sum = r[k * n + j];
-      for (int i = k + 1; i < m; i++) {
-        sum += conj(r[i * n + k]) * r[i * n + j];
-      }
-      sum *= conj(tau[k]);
-      r[k * n + j] -= sum;
-      for (int i = k + 1; i < m; i++) {
-        r[i * n + j] -= sum * r[i * n + k];
-      }
-    }
-  }
-  if (!q) {
-    return;
-  }
-  /* Apply the reflectors in reverse to just the requested columns of I.
-   * Reduced QR for a tall matrix needs only m*min(m,n) workspace. */
-  for (int j = 0; j < cols; j++) {
-    q[j * cols + j] = 1;
-  }
-  for (int k = la_min(m, n) - 1; k >= 0; k--) {
-    for (int j = k; j < cols; j++) {
-      double complex sum = q[k * cols + j];
-      for (int i = k + 1; i < m; i++) {
-        sum += conj(r[i * n + k]) * q[i * cols + j];
-      }
-      sum *= tau[k];
-      q[k * cols + j] -= sum;
-      for (int i = k + 1; i < m; i++) {
-        q[i * cols + j] -= sum * r[i * n + k];
-      }
-    }
-  }
 }
 
 static zx_value la_qr(zx_value ctx, zx_value args) {
@@ -459,7 +291,7 @@ static zx_value la_qr(zx_value ctx, zx_value args) {
     double complex *r = la_zcopy(a.data, z * m * n, m * n, &nonreal),
                    *tau = la_zbuffer(k),
                    *q = only || raw ? NULL : la_zbuffer(la_mul(m, p));
-    la_householder(r, m, n, q, p, tau);
+    ziran_la_householder(r, m, n, q, p, tau);
     if (raw) {
       for (int j = 0; j < n; j++) {
         for (int i = 0; i < m; i++) {

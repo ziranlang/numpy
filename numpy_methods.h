@@ -1,3 +1,5 @@
+#include "../bytes/ieee754.h"
+
 /* Bit-preserving scalar packing for byte views and array I/O. */
 static int np_word_size(Value name) {
   int size = np_dtype_bytes(name);
@@ -10,26 +12,11 @@ static int np_word_size(Value name) {
 static void np_pack(uint8_t *buf, Value name, Value val) {
   int n = np_word_size(name);
   double x = zx_number(val);
-  uint64_t bits = 0;
-  if (zx_equal(name, "float64")) {
-    memcpy(&bits, &x, 8);
-  } else if (zx_equal(name, "float32")) {
-    float f = (float)x;
-    uint32_t b;
-    memcpy(&b, &f, 4);
-    bits = b;
-  } else if (zx_equal(name, "float16")) {
-    int exp = 0;
-    double mant = frexp(fabs(x), &exp);
-    bits =
-        (signbit(x) ? 32768 : 0) |
-        (isnan(x)               ? 32256
-         : isinf(x) || exp > 16 ? 31744
-         : exp < -13 || !x      ? (int)np_even(ldexp(fabs(x), 24))
-                           : ((exp + 14) * 1024 + (int)np_even((mant * 2 - 1) * 1024)));
-  } else {
-    bits = x < 0 ? (uint64_t)(int64_t)x : (uint64_t)x;
+  if (np_kind(name) == 'f') {
+    ziran_pack_float(buf, x, n);
+    return;
   }
+  uint64_t bits = x < 0 ? (uint64_t)(int64_t)x : (uint64_t)x;
   for (int i = 0; i < n; i++) {
     buf[i] = (uint8_t)(bits >> (8 * i));
   }
@@ -37,6 +24,9 @@ static void np_pack(uint8_t *buf, Value name, Value val) {
 
 static Value np_unpack(const uint8_t *buf, Value name) {
   int n = np_word_size(name);
+  if (np_kind(name) == 'f') {
+    return zx(ziran_unpack_float(buf, n));
+  }
   uint64_t u = 0;
   for (int j = n - 1; j >= 0; j--) {
     u = (u << 8) | buf[j];
@@ -44,23 +34,6 @@ static Value np_unpack(const uint8_t *buf, Value name) {
   int k = np_kind(name);
   if (k == 'b') {
     return zx_bool(u != 0);
-  }
-  if (k == 'f') {
-    if (n == 8) {
-      double x;
-      memcpy(&x, &u, 8);
-      return zx(x);
-    }
-    if (n == 4) {
-      uint32_t b = u;
-      float f;
-      memcpy(&f, &b, 4);
-      return zx(f);
-    }
-    int exp = (u >> 10) & 31, m = u & 1023;
-    double v = exp == 31 ? (m ? NAN : INFINITY)
-                         : ldexp(m + (exp ? 1024 : 0), exp ? exp - 25 : -24);
-    return zx((u & 32768) ? -v : v);
   }
   if (k == 'i' && (buf[n - 1] & 128)) {
     if (n < 8) {
@@ -111,12 +84,17 @@ static Value np_buffer(Value buffer, Value type, int count, int offset) {
   return np_make(data, py_tuple_from_array(zx_list(count)), name);
 }
 
+static Value np_io_method(Value arr, Value op, Value args);
+
 static Value np_method(Value ctx, Value args) {
   Value a = zx_get(ctx, 0), op = zx_get(ctx, 1),
         all = zx_method(zx_list(a), "concat", args), s = np_dims(a),
         data = zx_get(a, "_data"), name = np_dtype_name(a), x = zx_get(args, 0),
         y = zx_get(args, 1);
   int rank = zx_length(s), n = zx_length(data);
+  if (zx_equal(op, "dump") || zx_equal(op, "dumps") || zx_equal(op, "tofile")) {
+    return np_io_method(a, op, args);
+  }
   if (zx_equal(op, "T")) {
     return np_layout(zx("transpose"), all);
   }
@@ -326,7 +304,7 @@ static void np_attach(Value a, Value dtype) {
       "round",     "searchsorted", "setfield",  "setflags", "sort",
       "squeeze",   "std",          "sum",       "swapaxes", "take",
       "to_device", "tobytes",      "tostring",  "trace",    "transpose",
-      "var",       "view"};
+      "var",       "view",         "dump",      "dumps",    "tofile"};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     Value op = zx(names[i]), fn = zxv_bind(np_method, zx_list(a, op));
     if (i < 5) {

@@ -178,11 +178,90 @@ static zx_value np_allclose(zx_value ctx, zx_value args) {
 #include "numpy_join.h"
 #include "numpy_index.h"
 #include "numpy_methods.h"
+#include "numpy_io.h"
 #include "numpy_numeric.h"
 #include "numpy_linalg.h"
 #include "numpy_signal.h"
+#include "numpy_poly.h"
+#include "numpy_dates.h"
+#include "numpy_options.h"
 
 static void zx_module_init(void) {
+  np_init_options();
+  NP_IO_EXPORTS();
+  zxv_export("poly", zxv_bind(np_polynomial, zx("poly")), "(...args: any[]) => any");
+  zxv_export("poly1d", zxv_bind(np_polynomial, zx("poly1d")),
+             "(...args: any[]) => any");
+  zxv_export("polyadd", zxv_bind(np_polynomial, zx("polyadd")),
+             "(...args: any[]) => any");
+  zxv_export("polyder", zxv_bind(np_polynomial, zx("polyder")),
+             "(...args: any[]) => any");
+  zxv_export("polydiv", zxv_bind(np_polynomial, zx("polydiv")),
+             "(...args: any[]) => any");
+  zxv_export("polyfit", zxv_bind(np_polynomial, zx("polyfit")),
+             "(...args: any[]) => any");
+  zxv_export("polyint", zxv_bind(np_polynomial, zx("polyint")),
+             "(...args: any[]) => any");
+  zxv_export("polymul", zxv_bind(np_polynomial, zx("polymul")),
+             "(...args: any[]) => any");
+  zxv_export("polysub", zxv_bind(np_polynomial, zx("polysub")),
+             "(...args: any[]) => any");
+  zxv_export("polyval", zxv_bind(np_polynomial, zx("polyval")),
+             "(...args: any[]) => any");
+  zxv_export("roots", zxv_bind(np_polynomial, zx("roots")), "(...args: any[]) => any");
+  zxv_export("polynomial", np_poly_namespace(), "any");
+  zxv_export("datetime64", zxv_bind(np_dates, zx("datetime64")),
+             "(...args: any[]) => any");
+  zxv_export("timedelta64", zxv_bind(np_dates, zx("timedelta64")),
+             "(...args: any[]) => any");
+  zxv_export("datetime_data", zxv_bind(np_dates, zx("datetime_data")),
+             "(...args: any[]) => any");
+  zxv_export("datetime_as_string", zxv_bind(np_dates, zx("datetime_as_string")),
+             "(...args: any[]) => any");
+  zxv_export("isnat", zxv_bind(np_dates, zx("isnat")), "(...args: any[]) => any");
+  zxv_export("busdaycalendar", zxv_bind(np_dates, zx("busdaycalendar")),
+             "(...args: any[]) => any");
+  zxv_export("is_busday", zxv_bind(np_dates, zx("is_busday")),
+             "(...args: any[]) => any");
+  zxv_export("busday_offset", zxv_bind(np_dates, zx("busday_offset")),
+             "(...args: any[]) => any");
+  zxv_export("busday_count", zxv_bind(np_dates, zx("busday_count")),
+             "(...args: any[]) => any");
+  zxv_export("get_printoptions", zxv_bind(np_options, zx("get_printoptions")),
+             "(...args: any[]) => any");
+  zxv_export("set_printoptions", zxv_bind(np_options, zx("set_printoptions")),
+             "(...args: any[]) => any");
+  zxv_export("printoptions", zxv_bind(np_options, zx("printoptions")),
+             "(...args: any[]) => any");
+  zxv_export("geterr", zxv_bind(np_options, zx("geterr")), "(...args: any[]) => any");
+  zxv_export("seterr", zxv_bind(np_options, zx("seterr")), "(...args: any[]) => any");
+  zxv_export("errstate", zxv_bind(np_options, zx("errstate")),
+             "(...args: any[]) => any");
+  zxv_export("geterrcall", zxv_bind(np_options, zx("geterrcall")),
+             "(...args: any[]) => any");
+  zxv_export("seterrcall", zxv_bind(np_options, zx("seterrcall")),
+             "(...args: any[]) => any");
+  zxv_export("getbufsize", zxv_bind(np_options, zx("getbufsize")),
+             "(...args: any[]) => any");
+  zxv_export("setbufsize", zxv_bind(np_options, zx("setbufsize")),
+             "(...args: any[]) => any");
+  zxv_export("format_float_positional",
+             zxv_bind(np_format, zx("format_float_positional")),
+             "(...args: any[]) => any");
+  zxv_export("format_float_scientific",
+             zxv_bind(np_format, zx("format_float_scientific")),
+             "(...args: any[]) => any");
+  zxv_export("base_repr", zxv_bind(np_format, zx("base_repr")),
+             "(...args: any[]) => any");
+  zxv_export("binary_repr", zxv_bind(np_format, zx("binary_repr")),
+             "(...args: any[]) => any");
+  zxv_export("array2string", zxv_bind(np_format, zx("array2string")),
+             "(...args: any[]) => any");
+  zxv_export("array_repr", zxv_bind(np_format, zx("array_repr")),
+             "(...args: any[]) => any");
+  zxv_export("array_str", zxv_bind(np_format, zx("array_str")),
+             "(...args: any[]) => any");
+
   np_constructors = zx_object();
   zxv_export("sqrt", zxv_bind(np_elementwise, zx(NP_SQRT)), "(x: any) => any");
   zxv_export("exp", zxv_bind(np_elementwise, zx(NP_EXP)), "(x: any) => any");

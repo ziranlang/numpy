@@ -1,7 +1,7 @@
 #ifndef ZIRAN_PY_NUMPY_H
 #define ZIRAN_PY_NUMPY_H
 
-#include "py_common.h"
+#include "../python/py_common.h"
 
 /* Shared C99 ndarray representation & operations for numpy and numpy.linalg. */
 
