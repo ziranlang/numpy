@@ -1,0 +1,481 @@
+/* Type identifiers are shared by callable scalar constructors, dtype queries,
+ * and the data conversions performed by array, asarray and astype. */
+static const char *const np_aliases[][2] = {{"bool", "bool"},
+                                            {"bool_", "bool"},
+                                            {"int8", "int8"},
+                                            {"byte", "int8"},
+                                            {"int16", "int16"},
+                                            {"short", "int16"},
+                                            {"int32", "int32"},
+                                            {"intc", "int32"},
+                                            {"int64", "int64"},
+                                            {"int_", "int64"},
+                                            {"long", "int64"},
+                                            {"longlong", "int64"},
+                                            {"intp", "int64"},
+                                            {"uint8", "uint8"},
+                                            {"ubyte", "uint8"},
+                                            {"uint16", "uint16"},
+                                            {"ushort", "uint16"},
+                                            {"uint32", "uint32"},
+                                            {"uintc", "uint32"},
+                                            {"uint64", "uint64"},
+                                            {"uint", "uint64"},
+                                            {"ulong", "uint64"},
+                                            {"ulonglong", "uint64"},
+                                            {"uintp", "uint64"},
+                                            {"float16", "float16"},
+                                            {"half", "float16"},
+                                            {"single", "float32"},
+                                            {"float32", "float32"},
+                                            {"double", "float64"},
+                                            {"float64", "float64"},
+                                            {"float128", "float128"},
+                                            {"longdouble", "float128"},
+                                            {"csingle", "complex64"},
+                                            {"complex64", "complex64"},
+                                            {"complex128", "complex128"},
+                                            {"cdouble", "complex128"},
+                                            {"complex256", "complex256"},
+                                            {"clongdouble", "complex256"},
+                                            {"object_", "object"},
+                                            {"bytes_", "bytes"},
+                                            {"str_", "str"},
+                                            {"void", "void"}};
+static Value np_constructors;
+
+static Value np_dtype_name(Value value) {
+  if (py_absent(value)) {
+    return zx("float64");
+  }
+  if (np_is_array(value)) {
+    value = zx_get(value, "dtype");
+  }
+  if (!zxv_is_string(value)) {
+    if (!py_absent(value) && zxv_is_string(zx_get(value, "name")) &&
+        !zx_equal(zxv_typeof(value), "function")) {
+      return zx_get(value, "name");
+    }
+    Value keys = zxv_keys(np_constructors);
+    for (int i = 0; i < zx_length(keys); i++) {
+      Value name = zx_get(keys, i);
+      if (zx_equal(zx_get(np_constructors, name), value)) {
+        return name;
+      }
+    }
+    Value name = zx_get(value, "name");
+    if (zxv_is_string(name)) {
+      return name;
+    }
+    if (zxv_is_number(value)) {
+      return zx(floor(zx_number(value)) == zx_number(value) ? "int64" : "float64");
+    }
+    py_throw("TypeError", "expected a data type");
+  }
+  if (zx_equal(value, "int") || zx_equal(value, "i8")) {
+    return zx("int64");
+  }
+  if (zx_equal(value, "float") || zx_equal(value, "f8")) {
+    return zx("float64");
+  }
+  if (zx_equal(value, "complex")) {
+    return zx("complex128");
+  }
+  if (zx_length(value) == 2) {
+    Value kind = zx_get(value, 0);
+    int size = zx_number(zx_get(value, 1));
+    if ((zx_equal(kind, "i") || zx_equal(kind, "u") || zx_equal(kind, "f") ||
+         zx_equal(kind, "c")) &&
+        size > 0) {
+      return zx_join(zx_equal(kind, "i")   ? "int"
+                     : zx_equal(kind, "u") ? "uint"
+                     : zx_equal(kind, "f") ? "float"
+                                           : "complex",
+                     zx_text(zx(8 * size)));
+    }
+  }
+  for (size_t i = 0; i < sizeof(np_aliases) / sizeof(np_aliases[0]); i++) {
+    if (zx_equal(value, np_aliases[i][0])) {
+      return zx(np_aliases[i][1]);
+    }
+  }
+  return value;
+}
+
+static int np_dtype_bytes(Value name) {
+  if (zx_equal(name, "bool")) {
+    return 1;
+  }
+  if (zx_equal(name, "object")) {
+    return 8;
+  }
+  int bits = 0;
+  for (int i = 0; i < zx_length(name); i++) {
+    int c = zx_char_code(name, i);
+    if (c >= '0' && c <= '9') {
+      bits = bits * 10 + c - '0';
+    }
+  }
+  return bits / 8;
+}
+
+static int np_kind(Value name) {
+  if (zx_equal(name, "bool")) {
+    return 'b';
+  }
+  if (zx_equal(name, "bytes")) {
+    return 'S';
+  }
+  if (zx_equal(name, "str")) {
+    return 'U';
+  }
+  if (zx_equal(name, "object")) {
+    return 'O';
+  }
+  if (zx_equal(name, "void")) {
+    return 'V';
+  }
+  return zx_char_code(name, 0);
+}
+
+static Value np_dtype_text(Value self, Value args) {
+  (void)args;
+  return zx_get(self, "name");
+}
+
+static Value np_descriptor(Value val) {
+  Value name = np_dtype_name(val);
+  int size = np_dtype_bytes(name);
+  char code[2] = {(char)np_kind(name), 0};
+  Value d = zx_props("name", name, "kind", zx(code), "itemsize", size, "isnative",
+                     zx_bool(1), "byteorder", size > 1 ? "=" : "|", "str",
+                     zx_join(size > 1 ? "<" : "|", code, zx_text(zx(size))), "type",
+                     zx_get(np_constructors, name));
+  zx_set(d, "__str__", zxv_bind(np_dtype_text, d));
+  return d;
+}
+
+static Value np_cast_one(Value name, Value x) {
+  int k = np_kind(name);
+  if (k == 'b') {
+    return zx_bool(zx_truth(x));
+  }
+  if (k == 'O' || k == 'V' || k == 'S') {
+    return x;
+  }
+  if (k == 'U') {
+    return zx_text(x);
+  }
+  double v = zx_number(x);
+  if (k == 'i' || k == 'u') {
+    int bits = np_dtype_bytes(name) * 8;
+    if (bits <= 0) {
+      py_throw("TypeError", "cannot construct abstract integer");
+    }
+    double mod = ldexp(1, bits);
+    v = fmod(trunc(v), mod);
+    if (k == 'u' && v < 0) {
+      v += mod;
+    }
+    if (k == 'i') {
+      if (v >= mod / 2) {
+        v -= mod;
+      } else if (v < -mod / 2) {
+        v += mod;
+      }
+    }
+  }
+  if (k == 'c') {
+    return zx_props("real", v, "imag", 0);
+  }
+  if (zx_equal(name, "float32")) {
+    v = (float)v;
+  }
+  return zx(v);
+}
+
+static Value np_scalar_ctor(Value name, Value args) {
+  Value v = zx_length(args) ? zx_get(args, 0) : zx(0);
+  if (zx_equal(name, "bytes") && zxv_is_array(v)) {
+    size_t n;
+    uint8_t *buf = py_bytes_data(v, &n);
+    Value out = py_make_bytes(buf, n);
+    free(buf);
+    return out;
+  }
+  if (zxv_is_array(v) || np_is_array(v)) {
+    return np_typed_array(v, name, 1);
+  }
+  return np_cast_one(name, v);
+}
+
+static Value np_type_ctor(const char *name) {
+  if (py_absent(np_constructors)) {
+    np_constructors = zx_object();
+  }
+  Value fn = zx_get(np_constructors, name);
+  if (py_absent(fn)) {
+    fn = zxv_bind(np_scalar_ctor, zx(name));
+    zx_set(np_constructors, name, fn);
+  }
+  return fn;
+}
+
+static Value np_type_map(void) {
+  Value dict = zx_object();
+  for (size_t i = 0; i < sizeof(np_aliases) / sizeof(np_aliases[0]); i++) {
+    zx_set(dict, np_aliases[i][0], np_type_ctor(np_aliases[i][1]));
+  }
+  return dict;
+}
+
+static Value np_scalar_types(void) {
+  Value list = zx_array();
+  for (size_t i = 0; i < sizeof(np_aliases) / sizeof(np_aliases[0]); i++) {
+    Value ctor = np_type_ctor(np_aliases[i][1]);
+    if (!zx_truth(zx_method(list, "includes", ctor))) {
+      zx_method(list, "push", ctor);
+    }
+  }
+  return py_tuple_from_array(list);
+}
+
+static Value np_typecodes(void) {
+  return zx_props("Character", "c", "Integer", "bhilqp", "UnsignedInteger", "BHILQP",
+                  "Float", "efdg", "Complex", "FDG", "AllInteger", "bhilqpBHILQP",
+                  "AllFloat", "efdgFDG", "Datetime", "Mm", "All",
+                  "?bhilqpBHILQPefdgFDGSUVOMm");
+}
+
+static int np_subtype(Value name, Value kind) {
+  int c = np_kind(name);
+  if (zx_equal(name, kind) || zx_equal(kind, "generic")) {
+    return 1;
+  }
+  if (zx_equal(kind, "integer") || zx_equal(kind, "integral")) {
+    return c == 'u' || c == 'i';
+  }
+  if (zx_equal(kind, "number") || zx_equal(kind, "numeric")) {
+    return c == 'u' || c == 'i' || c == 'f' || c == 'c';
+  }
+  if (zx_equal(kind, "inexact")) {
+    return c == 'f' || c == 'c';
+  }
+  if (zx_equal(kind, "floating") || zx_equal(kind, "real floating")) {
+    return c == 'f';
+  }
+  if (zx_equal(kind, "complexfloating") || zx_equal(kind, "complex floating")) {
+    return c == 'c';
+  }
+  if (zx_equal(kind, "signedinteger") || zx_equal(kind, "signed integer")) {
+    return c == 'i';
+  }
+  if (zx_equal(kind, "unsignedinteger") || zx_equal(kind, "unsigned integer")) {
+    return c == 'u';
+  }
+  if (zx_equal(kind, "flexible")) {
+    return c == 'U' || c == 'S' || c == 'V';
+  }
+  if (zx_equal(kind, "character")) {
+    return c == 'U' || c == 'S';
+  }
+  return 0;
+}
+
+static Value np_promote(Value a, Value b) {
+  int x = np_kind(a), y = np_kind(b), n = np_dtype_bytes(a), m = np_dtype_bytes(b);
+  if (x == 'b') {
+    return b;
+  }
+  if (y == 'b') {
+    return a;
+  }
+  if (x == y) {
+    return n >= m ? a : b;
+  }
+  if (x == 'c' || y == 'c') {
+    int small = (x == 'c' ? n : m) == 8 && (x == 'c' ? m : n) <= 4;
+    return zx(small ? "complex64" : "complex128");
+  }
+  if (x == 'f' || y == 'f') {
+    int size = x == 'f' ? n : m, other = x == 'f' ? m : n;
+    return zx(size > 8                  ? "float128"
+              : size == 8 || other >= 4 ? "float64"
+              : size == 4 || other == 2 ? "float32"
+                                        : "float16");
+  }
+  int sign = x == 'i' ? n : m, unsign = x == 'u' ? n : m;
+  int bytes = sign > unsign ? sign : unsign * 2;
+  return bytes > 8 ? zx("float64") : zx_join("int", zx_text(zx(8 * bytes)));
+}
+
+static Value np_type_query(Value op, Value args) {
+  Value x = zx_get(args, 0), y = zx_get(args, 1);
+  if (zx_equal(op, "isscalar")) {
+    return zx_bool(!np_is_array(x) && !zxv_is_array(x) && !py_absent(x));
+  }
+  if (zx_equal(op, "iterable")) {
+    return zx_bool(zxv_is_array(x) || np_is_array(x) || zxv_is_string(x));
+  }
+  if (zx_equal(op, "mintypecode")) {
+    Value types = py_to_array(x);
+    const char *order = "GDFgdf";
+    for (int i = 0; order[i]; i++) {
+      for (int j = 0; j < zx_length(types); j++) {
+        if (zx_char_code(zx_get(types, j), 0) == order[i]) {
+          return zx_get(types, j);
+        }
+      }
+    }
+    return zx("d");
+  }
+  if (zx_equal(op, "typename")) {
+    const char *codes = "bBhHiIlLqQfdgFDG";
+    const char *const desc[] = {"signed char",
+                                "unsigned char",
+                                "short",
+                                "unsigned short",
+                                "integer",
+                                "unsigned integer",
+                                "long integer",
+                                "unsigned long integer",
+                                "long long integer",
+                                "unsigned long long integer",
+                                "single precision",
+                                "double precision",
+                                "long precision",
+                                "complex single precision",
+                                "complex double precision",
+                                "complex long double precision"};
+    for (int i = 0; codes[i]; i++) {
+      if (codes[i] == zx_char_code(x, 0)) {
+        return zx(desc[i]);
+      }
+    }
+    py_throw("KeyError", "unknown type code");
+  }
+  if (zx_equal(op, "min_scalar_type")) {
+    double v = zx_number(x);
+    if (trunc(v) != v) {
+      return np_descriptor(zx(fabs(v) <= 65504 ? "float16" : "float64"));
+    }
+    int bits = 8;
+    while (bits < 64 && (v < 0 ? v < -ldexp(1, bits - 1) : v >= ldexp(1, bits))) {
+      bits *= 2;
+    }
+    return np_descriptor(zx_join(v < 0 ? "int" : "uint", zx_text(zx(bits))));
+  }
+  Value a = np_dtype_name(zxv_is_array(x) ? np_as_array(x) : x);
+  int k = np_kind(a), bytes = np_dtype_bytes(a), bits = bytes * 8;
+  if (zx_equal(op, "dtype")) {
+    return np_descriptor(a);
+  }
+  if (zx_equal(op, "isrealobj") || zx_equal(op, "iscomplexobj")) {
+    return zx_bool((k == 'c') == zx_equal(op, "iscomplexobj"));
+  }
+  if (zx_equal(op, "issubdtype") || zx_equal(op, "isdtype")) {
+    return zx_bool(np_subtype(a, np_dtype_name(y)));
+  }
+  if (zx_equal(op, "iinfo")) {
+    if (k != 'i' && k != 'u') {
+      py_throw("ValueError", "not an integer data type");
+    }
+    double bound = ldexp(1, bits - (k == 'i'));
+    return zx_props("dtype", np_descriptor(a), "bits", bits, "max", bound - 1, "min",
+                    k == 'i' ? -bound : 0);
+  }
+  if (zx_equal(op, "finfo")) {
+    if (k == 'c') {
+      bits /= 2;
+    } else if (k != 'f') {
+      py_throw("ValueError", "not an inexact data type");
+    }
+    int mant = bits == 16 ? 10 : bits == 32 ? 23 : bits == 64 ? 52 : 63;
+    int exp = bits == 16 ? 16 : bits == 32 ? 128 : bits == 64 ? 1024 : 16384;
+    double eps = ldexp(1, -mant), high = ldexp(2 - eps, exp - 1);
+    return zx_props("bits", bits, "eps", eps, "epsneg", eps / 2, "nmant", mant, "max",
+                    high, "min", -high, "tiny", ldexp(1, 2 - exp), "smallest_normal",
+                    ldexp(1, 2 - exp));
+  }
+  if (zx_equal(op, "can_cast")) {
+    Value b = np_dtype_name(y);
+    return zx_bool(zx_equal(np_promote(a, b), b));
+  }
+  for (int i = 1; i < zx_length(args); i++) {
+    a = np_promote(a, np_dtype_name(zx_get(args, i)));
+  }
+  if (zx_equal(op, "common_type")) {
+    return np_type_ctor(np_kind(a) == 'c' ? "complex128"
+                        : np_kind(a) == 'f'
+                            ? np_dtype_bytes(a) == 4 ? "float32" : "float64"
+                            : "float64");
+  }
+  return np_descriptor(a);
+}
+
+static Value np_typed_array(Value obj, Value dtype, int copy) {
+  if (!copy && np_is_array(obj) &&
+      (py_absent(dtype) || zx_equal(np_dtype_name(dtype), np_dtype_name(obj)))) {
+    return obj;
+  }
+  Value shape;
+  Value data = np_from_nested(obj, &shape);
+  Value name = py_absent(dtype)
+                   ? (np_is_array(obj) ? np_dtype_name(obj) : zx("float64"))
+                   : np_dtype_name(dtype);
+  if (!py_absent(dtype)) {
+    for (int i = 0; i < zx_length(data); i++) {
+      zx_set(data, i, np_cast_one(name, zx_get(data, i)));
+    }
+  }
+  return np_make(data, shape, name);
+}
+
+static Value np_array_query(Value op, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value x = zx_get(args, 0), y = py_arg(args, n, 1, kw, "dtype", zx_null());
+  if (zx_equal(op, "ndarray")) {
+    return np_fill_ctor(zx(0), args);
+  }
+  Value a = np_operand(x);
+  Value shape = np_dims(a);
+  if (zx_equal(op, "shape")) {
+    return shape;
+  }
+  if (zx_equal(op, "ndim")) {
+    return zx(zx_length(shape));
+  }
+  if (zx_equal(op, "size")) {
+    return py_absent(y) ? zx(zx_length(shape) ? np_shape_size(shape) : 1)
+                        : zx_get(shape, zx_number(y));
+  }
+  if (zx_equal(op, "isfortran")) {
+    return zx_bool(zx_truth(zx_get(a, "_fortran")) && zx_length(shape) > 1);
+  }
+  if (zx_truth(zx_method(op, "endsWith", "_like"))) {
+    Value fill = zx_equal(op, "full_like") ? zx_get(args, 1)
+                                           : zx(zx_equal(op, "ones_like") ? 1 : 0);
+    return np_fill_ctor(zx(2), zx_list(shape, fill, np_dtype_name(a)));
+  }
+  Value out =
+      np_typed_array(x, y,
+                     zx_equal(op, "copy") || zx_equal(op, "astype") ||
+                         zx_equal(op, "matrix") || zx_equal(op, "asfortranarray"));
+  if (zx_equal(op, "asarray_chkfinite")) {
+    Value data = zx_get(out, "_data");
+    for (int i = 0; i < zx_length(data); i++) {
+      if (!isfinite(zx_number(zx_get(data, i)))) {
+        py_throw("ValueError", "array must not contain infs or NaNs");
+      }
+    }
+  }
+  if (zx_equal(op, "asfortranarray")) {
+    zx_set(out, "_fortran", zx_bool(1));
+  }
+  if ((zx_equal(op, "asmatrix") || zx_equal(op, "matrix")) &&
+      zx_length(zx_get(out, "shape")) == 1) {
+    out = np_reshape_m(out, zx_list(1, zx_get(out, "size")));
+  }
+  return out;
+}

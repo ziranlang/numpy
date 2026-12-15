@@ -12,17 +12,23 @@ static int np_is_array(zx_value v) {
 
 static size_t np_shape_size(zx_value shape) {
   size_t nd = (size_t)zxv_length(shape);
-  if (nd == 0) {
-    return 0;
-  }
+
   size_t total = 1;
   for (size_t i = 0; i < nd; i++) {
-    total *= (size_t)zxv_as_number(zxv_get(shape, zxv_number((double)i)));
+    double dim = zxv_as_number(zxv_get(shape, zxv_number((double)i)));
+    if (dim < 0 || floor(dim) != dim || !isfinite(dim) || dim > 2147483647 ||
+        total * dim > 2147483647) {
+      py_throw("ValueError", "invalid array dimensions");
+    }
+    total *= (size_t)dim;
   }
   return total;
 }
 
 static zx_value np_make(zx_value data, zx_value shape, zx_value dtype);
+#ifdef NP_EXTEND_ARRAY
+static void np_attach(zx_value a, zx_value dtype);
+#endif
 
 static zx_value np_parse_shape(zx_value shape_arg) {
   if (zxv_is_number(shape_arg)) {
@@ -54,7 +60,7 @@ static zx_value np_tolist(zx_value self, zx_value args) {
   zx_value data = zxv_get(self, zxv_string("_data"));
   zx_value shape = zxv_get(self, zxv_string("shape"));
   if (zxv_length(shape) == 0) {
-    return zxv_array();
+    return zxv_get(data, zxv_number(0));
   }
   size_t off = 0;
   return np_tolist_rec(data, shape, 0, &off);
@@ -156,6 +162,9 @@ static zx_value np_getitem(zx_value self, zx_value args) {
 }
 
 static zx_value np_setitem(zx_value self, zx_value args) {
+  if (zxv_truth(zxv_get(self, zxv_string("_readonly")))) {
+    py_throw("ValueError", "assignment destination is read-only");
+  }
   zx_value idx_v = zxv_get(args, zxv_number(0));
   zx_value val = zxv_get(args, zxv_number(1));
   zx_value shape = zxv_get(self, zxv_string("shape"));
@@ -269,6 +278,11 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
     }
     return data;
   }
+  if (zxv_is_number(val) || zxv_is_string(val) ||
+      zxv_equal(zxv_typeof(val), zxv_string("boolean"))) {
+    *shape_out = py_tuple_from_array(zxv_array());
+    return zxv_list(val);
+  }
   zx_value arr = py_to_array(val);
   size_t len0 = (size_t)zxv_length(arr);
   if (len0 == 0) {
@@ -285,7 +299,8 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
           np_from_nested(zxv_get(arr, zxv_number((double)i)), &sub_shape);
       if (i == 0) {
         inner_shape = sub_shape;
-      } else if (np_shape_size(sub_shape) != np_shape_size(inner_shape)) {
+      } else if (!zxv_equal(zxv_method1(sub_shape, "join", zxv_string(",")),
+                            zxv_method1(inner_shape, "join", zxv_string(",")))) {
         py_throw("ValueError", "inhomogeneous array shape");
       }
       for (size_t j = 0; j < (size_t)zxv_length(sub_data); j++) {
@@ -303,8 +318,7 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
     return data;
   }
   for (size_t i = 0; i < len0; i++) {
-    zxv_set(data, zxv_number((double)i),
-            zxv_number(zxv_as_number(zxv_get(arr, zxv_number((double)i)))));
+    zxv_set(data, zxv_number((double)i), zxv_get(arr, zxv_number((double)i)));
   }
   *shape_out = py_tuple_from_array(zxv_list(zxv_number((double)len0)));
   return data;
@@ -408,74 +422,15 @@ static zx_value np_pow_m(zx_value self, zx_value args) {
   return np_binop(self, zxv_get(args, zxv_number(0)), 4);
 }
 
-static zx_value np_matmul_pair(zx_value a, zx_value b) {
-  a = np_as_array(a);
-  b = np_as_array(b);
-  zx_value sa = zxv_get(a, zxv_string("shape"));
-  zx_value sb = zxv_get(b, zxv_string("shape"));
-  zx_value da = zxv_get(a, zxv_string("_data"));
-  zx_value db = zxv_get(b, zxv_string("_data"));
-  size_t na = (size_t)zxv_length(sa), nb = (size_t)zxv_length(sb);
-  if (na == 1 && nb == 1) {
-    size_t k = (size_t)zxv_as_number(zxv_get(sa, zxv_number(0)));
-    if (k != (size_t)zxv_as_number(zxv_get(sb, zxv_number(0)))) {
-      py_throw("ValueError", "shapes not aligned");
-    }
-    double sum = 0.0;
-    for (size_t i = 0; i < k; i++) {
-      sum += zxv_as_number(zxv_get(da, zxv_number((double)i))) *
-             zxv_as_number(zxv_get(db, zxv_number((double)i)));
-    }
-    return zxv_number(sum);
-  }
-  if (na == 2 && nb == 2) {
-    size_t r = (size_t)zxv_as_number(zxv_get(sa, zxv_number(0)));
-    size_t k = (size_t)zxv_as_number(zxv_get(sa, zxv_number(1)));
-    size_t k2 = (size_t)zxv_as_number(zxv_get(sb, zxv_number(0)));
-    size_t c = (size_t)zxv_as_number(zxv_get(sb, zxv_number(1)));
-    if (k != k2) {
-      py_throw("ValueError", "matmul: Input operand mismatch");
-    }
-    zx_value out = zxv_array();
-    for (size_t i = 0; i < r; i++) {
-      for (size_t j = 0; j < c; j++) {
-        double sum = 0.0;
-        for (size_t p = 0; p < k; p++) {
-          sum += zxv_as_number(zxv_get(da, zxv_number((double)(i * k + p)))) *
-                 zxv_as_number(zxv_get(db, zxv_number((double)(p * c + j))));
-        }
-        zxv_set(out, zxv_number((double)(i * c + j)), zxv_number(sum));
-      }
-    }
-    return np_make(
-        out,
-        py_tuple_from_array(zxv_list(zxv_number((double)r), zxv_number((double)c))),
-        zxv_string("float64"));
-  }
-  if (na == 2 && nb == 1) {
-    size_t r = (size_t)zxv_as_number(zxv_get(sa, zxv_number(0)));
-    size_t k = (size_t)zxv_as_number(zxv_get(sa, zxv_number(1)));
-    if (k != (size_t)zxv_as_number(zxv_get(sb, zxv_number(0)))) {
-      py_throw("ValueError", "matmul: Input operand mismatch");
-    }
-    zx_value out = zxv_array();
-    for (size_t i = 0; i < r; i++) {
-      double sum = 0.0;
-      for (size_t p = 0; p < k; p++) {
-        sum += zxv_as_number(zxv_get(da, zxv_number((double)(i * k + p)))) *
-               zxv_as_number(zxv_get(db, zxv_number((double)p)));
-      }
-      zxv_set(out, zxv_number((double)i), zxv_number(sum));
-    }
-    return np_make(out, py_tuple_from_array(zxv_list(zxv_number((double)r))),
-                   zxv_string("float64"));
-  }
-  py_throw("ValueError", "unsupported matmul dimensions");
-  return zxv_undefined();
-}
+#include "numpy_linalg_tensor.h"
 
 static zx_value np_matmul_m(zx_value self, zx_value args) {
-  return np_matmul_pair(self, zxv_get(args, zxv_number(0)));
+  return la_product_op(zxv_number(LA_MM), zxv_list(self, zxv_get(args, zxv_number(0))));
+}
+
+static zx_value np_dot_m(zx_value self, zx_value args) {
+  return la_product_op(zxv_number(LA_DOT),
+                       zxv_list(self, zxv_get(args, zxv_number(0))));
 }
 
 static zx_value np_transpose_impl(zx_value self, zx_value args) {
@@ -529,7 +484,9 @@ static zx_value np_reshape_m(zx_value self, zx_value args) {
   } else if (known != total) {
     py_throw("ValueError", "cannot reshape array of given size");
   }
-  return np_make(data, shape, zxv_get(self, zxv_string("dtype")));
+  zx_value view = np_make(data, shape, zxv_get(self, zxv_string("dtype")));
+  zxv_set(view, zxv_string("base"), self);
+  return view;
 }
 
 static zx_value np_flatten_m(zx_value self, zx_value args) {
@@ -649,6 +606,9 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   zxv_set(obj, zxv_string("tolist"), zxv_bind(np_tolist, obj));
   zxv_set(obj, zxv_string("reshape"), zxv_bind(np_reshape_m, obj));
   zxv_set(obj, zxv_string("flatten"), zxv_bind(np_flatten_m, obj));
+#ifdef NP_EXTEND_ARRAY
+  np_attach(obj, dtype);
+#else
   zxv_set(obj, zxv_string("ravel"), zxv_bind(np_flatten_m, obj));
   zxv_set(obj, zxv_string("copy"), zxv_bind(np_flatten_m, obj));
   zxv_set(obj, zxv_string("transpose"), zxv_bind(np_transpose_impl, obj));
@@ -661,7 +621,8 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   zxv_set(obj, zxv_string("prod"), zxv_bind(np_prod_b, obj));
   zxv_set(obj, zxv_string("std"), zxv_bind(np_std_b, obj));
   zxv_set(obj, zxv_string("var"), zxv_bind(np_var_b, obj));
-  zxv_set(obj, zxv_string("dot"), zxv_bind(np_matmul_m, obj));
+#endif
+  zxv_set(obj, zxv_string("dot"), zxv_bind(np_dot_m, obj));
   zxv_set(obj, zxv_string("__len__"), zxv_bind(np_len, obj));
   zxv_set(obj, zxv_string("__getitem__"), zxv_bind(np_getitem, obj));
   zxv_set(obj, zxv_string("__setitem__"), zxv_bind(np_setitem, obj));
@@ -679,193 +640,11 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   zxv_set(obj, zxv_string("__rtruediv__"), zxv_bind(np_rdiv_m, obj));
   zxv_set(obj, zxv_string("__pow__"), zxv_bind(np_pow_m, obj));
   zxv_set(obj, zxv_string("__matmul__"), zxv_bind(np_matmul_m, obj));
+#ifndef NP_EXTEND_ARRAY
   zxv_define_property(obj, zxv_string("T"),
                       zxv_record("get", zxv_bind(np_transpose_impl, obj)));
+#endif
   return obj;
-}
-
-/* ---- Linear algebra helpers (shared by numpy.linalg) ---- */
-
-static zx_value np_linalg_norm(zx_value ctx, zx_value args) {
-  (void)ctx;
-  zx_value kw;
-  size_t n = py_split_args(args, &kw);
-  zx_value a = np_as_array(py_require_arg(args, n, 0, kw, "x"));
-  zx_value ord_v = py_arg(args, n, 1, kw, "ord", zxv_null());
-  zx_value da = zxv_get(a, zxv_string("_data"));
-  size_t len = (size_t)zxv_length(da);
-  if (py_absent(ord_v) || (zxv_is_number(ord_v) && zxv_as_number(ord_v) == 2.0)) {
-    double ss = 0.0;
-    for (size_t i = 0; i < len; i++) {
-      double v = zxv_as_number(zxv_get(da, zxv_number((double)i)));
-      ss += v * v;
-    }
-    return zxv_number(sqrt(ss));
-  }
-  double ord = zxv_as_number(ord_v);
-  if (ord == 1.0) {
-    double s = 0.0;
-    for (size_t i = 0; i < len; i++) {
-      s += fabs(zxv_as_number(zxv_get(da, zxv_number((double)i))));
-    }
-    return zxv_number(s);
-  }
-  double p = 0.0;
-  for (size_t i = 0; i < len; i++) {
-    p += pow(fabs(zxv_as_number(zxv_get(da, zxv_number((double)i)))), ord);
-  }
-  return zxv_number(pow(p, 1.0 / ord));
-}
-
-static size_t check_square_matrix(zx_value a, double **buf_out) {
-  a = np_as_array(a);
-  zx_value shape = zxv_get(a, zxv_string("shape"));
-  if (zxv_length(shape) != 2) {
-    py_throw("ValueError", "matrix must be 2-dimensional");
-  }
-  size_t r = (size_t)zxv_as_number(zxv_get(shape, zxv_number(0)));
-  size_t c = (size_t)zxv_as_number(zxv_get(shape, zxv_number(1)));
-  if (r != c) {
-    py_throw("ValueError", "matrix must be square");
-  }
-  zx_value da = zxv_get(a, zxv_string("_data"));
-  double *m = (double *)malloc(r * r * sizeof(double));
-  for (size_t i = 0; i < r * r; i++) {
-    m[i] = zxv_as_number(zxv_get(da, zxv_number((double)i)));
-  }
-  *buf_out = m;
-  return r;
-}
-
-static zx_value np_linalg_det(zx_value ctx, zx_value args) {
-  (void)ctx;
-  double *m = NULL;
-  size_t n = check_square_matrix(zxv_get(args, zxv_number(0)), &m);
-  double det = 1.0;
-  for (size_t i = 0; i < n; i++) {
-    size_t piv = i;
-    for (size_t r = i + 1; r < n; r++) {
-      if (fabs(m[r * n + i]) > fabs(m[piv * n + i])) {
-        piv = r;
-      }
-    }
-    if (piv != i) {
-      for (size_t c = i; c < n; c++) {
-        double t = m[i * n + c];
-        m[i * n + c] = m[piv * n + c];
-        m[piv * n + c] = t;
-      }
-      det = -det;
-    }
-    if (fabs(m[i * n + i]) < 1e-15) {
-      free(m);
-      return zxv_number(0.0);
-    }
-    det *= m[i * n + i];
-    for (size_t r = i + 1; r < n; r++) {
-      double f = m[r * n + i] / m[i * n + i];
-      for (size_t c = i + 1; c < n; c++) {
-        m[r * n + c] -= f * m[i * n + c];
-      }
-    }
-  }
-  free(m);
-  return zxv_number(det);
-}
-
-static zx_value np_linalg_solve(zx_value ctx, zx_value args) {
-  (void)ctx;
-  double *a = NULL;
-  size_t n = check_square_matrix(zxv_get(args, zxv_number(0)), &a);
-  zx_value b_arr = np_as_array(zxv_get(args, zxv_number(1)));
-  zx_value sb = zxv_get(b_arr, zxv_string("shape"));
-  zx_value db = zxv_get(b_arr, zxv_string("_data"));
-  size_t b_cols =
-      zxv_length(sb) == 1 ? 1 : (size_t)zxv_as_number(zxv_get(sb, zxv_number(1)));
-  if ((size_t)zxv_as_number(zxv_get(sb, zxv_number(0))) != n) {
-    free(a);
-    py_throw("ValueError", "incompatible dimensions in linalg.solve");
-  }
-  double *b = (double *)malloc(n * b_cols * sizeof(double));
-  for (size_t i = 0; i < n * b_cols; i++) {
-    b[i] = zxv_as_number(zxv_get(db, zxv_number((double)i)));
-  }
-  for (size_t i = 0; i < n; i++) {
-    size_t piv = i;
-    for (size_t r = i + 1; r < n; r++) {
-      if (fabs(a[r * n + i]) > fabs(a[piv * n + i])) {
-        piv = r;
-      }
-    }
-    if (piv != i) {
-      for (size_t c = 0; c < n; c++) {
-        double t = a[i * n + c];
-        a[i * n + c] = a[piv * n + c];
-        a[piv * n + c] = t;
-      }
-      for (size_t c = 0; c < b_cols; c++) {
-        double t = b[i * b_cols + c];
-        b[i * b_cols + c] = b[piv * b_cols + c];
-        b[piv * b_cols + c] = t;
-      }
-    }
-    double diag = a[i * n + i];
-    if (fabs(diag) < 1e-15) {
-      free(a);
-      free(b);
-      py_throw("ValueError", "Singular matrix");
-    }
-    for (size_t c = i; c < n; c++) {
-      a[i * n + c] /= diag;
-    }
-    for (size_t c = 0; c < b_cols; c++) {
-      b[i * b_cols + c] /= diag;
-    }
-    for (size_t r = 0; r < n; r++) {
-      if (r == i) {
-        continue;
-      }
-      double f = a[r * n + i];
-      for (size_t c = i; c < n; c++) {
-        a[r * n + c] -= f * a[i * n + c];
-      }
-      for (size_t c = 0; c < b_cols; c++) {
-        b[r * b_cols + c] -= f * b[i * b_cols + c];
-      }
-    }
-  }
-  zx_value out = zxv_array();
-  for (size_t i = 0; i < n * b_cols; i++) {
-    zxv_set(out, zxv_number((double)i), zxv_number(b[i]));
-  }
-  free(a);
-  free(b);
-  return np_make(out, sb, zxv_string("float64"));
-}
-
-static zx_value np_linalg_inv(zx_value ctx, zx_value args) {
-  double *a = NULL;
-  size_t n = check_square_matrix(zxv_get(args, zxv_number(0)), &a);
-  free(a);
-  zx_value eye = zxv_array();
-  for (size_t i = 0; i < n; i++) {
-    for (size_t j = 0; j < n; j++) {
-      zxv_set(eye, zxv_number((double)(i * n + j)), zxv_number(i == j ? 1.0 : 0.0));
-    }
-  }
-  zx_value id_mat = np_make(
-      eye, py_tuple_from_array(zxv_list(zxv_number((double)n), zxv_number((double)n))),
-      zxv_string("float64"));
-  return np_linalg_solve(ctx, zxv_list(zxv_get(args, zxv_number(0)), id_mat));
-}
-
-static zx_value np_linalg_namespace(void) {
-  zx_value ns = zxv_object();
-  zxv_set(ns, zxv_string("norm"), zxv_bind(np_linalg_norm, zxv_undefined()));
-  zxv_set(ns, zxv_string("det"), zxv_bind(np_linalg_det, zxv_undefined()));
-  zxv_set(ns, zxv_string("inv"), zxv_bind(np_linalg_inv, zxv_undefined()));
-  zxv_set(ns, zxv_string("solve"), zxv_bind(np_linalg_solve, zxv_undefined()));
-  return ns;
 }
 
 #endif
