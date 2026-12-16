@@ -237,7 +237,8 @@ static Value np_scalar_math(int op, double x, double y, double imag, double rtol
   case NP_ARCTANH:
     return zx(atanh(x));
   case NP_ABS:
-    return zx(fabs(x));
+    /* Complex magnitude: |a + bi| = hypot(a, b). */
+    return imag != 0 ? zx(hypot(x, imag)) : zx(fabs(x));
   case NP_EXP2:
     return zx(exp2(x));
   case NP_SQUARE:
@@ -295,15 +296,21 @@ static Value np_scalar_math(int op, double x, double y, double imag, double rtol
   case NP_ISREAL:
     return zx_bool(imag == 0);
   case NP_ADD:
-    return zx(x + y);
+    return imag != 0 ? zxv_record("real", zxv_number(x + y), "imag", zxv_number(imag))
+                     : zx(x + y);
   case NP_SUBTRACT:
-    return zx(x - y);
+    return imag != 0 ? zxv_record("real", zxv_number(x - y), "imag", zxv_number(imag))
+                     : zx(x - y);
   case NP_MULTIPLY:
-    return zx(x * y);
+    return imag != 0
+               ? zxv_record("real", zxv_number(x * y), "imag", zxv_number(imag * y))
+               : zx(x * y);
   case NP_POWER:
     return zx(pow(x, y));
   case NP_DIVIDE:
-    return zx(x / y);
+    return imag != 0
+               ? zxv_record("real", zxv_number(x / y), "imag", zxv_number(imag / y))
+               : zx(x / y);
   case NP_FLOOR_DIVIDE:
     return zx(floor(x / y));
   case NP_MOD:
@@ -401,6 +408,7 @@ static Value np_elementwise(Value mode, Value args) {
          atol = zx_number(py_arg(args, n, 3, kw, "atol", zx(1e-8)));
   Value shape = np_broadcast_shape(np_dims(a), np_dims(b)), data = zx_array();
   int length = zx_length(shape) ? np_shape_size(shape) : 1;
+  int complex_out = 0;
   for (int i = 0; i < length; i++) {
     Value left = np_element(a, shape, i), right = np_element(b, shape, i);
     double x = zx_number(left), y = zx_number(right), imag = 0;
@@ -409,15 +417,29 @@ static Value np_elementwise(Value mode, Value args) {
       x = zx_number(zx_get(left, "real"));
       imag = zx_number(zx_get(left, "imag"));
     }
+    if (imag != 0 &&
+        (op == NP_ADD || op == NP_SUBTRACT || op == NP_MULTIPLY || op == NP_DIVIDE)) {
+      complex_out = 1;
+    }
     Value v = np_scalar_math(op, x, y, imag, rtol, atol);
     if (!zx_length(shape)) {
       return v;
     }
     zx_set(data, i, v);
   }
-  return np_make(
-      data, shape,
-      zx((op >= NP_ISFINITE && op < NP_ADD) || op >= NP_LESS ? "bool" : "float64"));
+  return np_make(data, shape,
+                 zx(complex_out                                           ? "complex128"
+                    : (op >= NP_ISFINITE && op < NP_ADD) || op >= NP_LESS ? "bool"
+                                                                          : "float64"));
+}
+
+/* Ufuncs expose nin/nout/identity metadata on the bound function object;
+ * a null identity means the ufunc has none, matching upstream None. */
+static Value np_ufun(Value fn, int nin, Value identity) {
+  zxv_set(fn, zxv_string("nin"), zxv_number(nin));
+  zxv_set(fn, zxv_string("nout"), zxv_number(1));
+  zxv_set(fn, zxv_string("identity"), py_absent(identity) ? zx_null() : identity);
+  return fn;
 }
 
 static Value np_pair(Value mode, Value args) {

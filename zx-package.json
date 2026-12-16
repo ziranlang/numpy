@@ -4,13 +4,13 @@
   "license": "BSD-3-Clause",
   "description": "NumPy arrays, numerical functions, file formats and linear algebra.",
   "dependencies": {
-    "ziran/bytes": "b4e658d6e06fa9d1b7894d2eb4381944e86257f2",
+    "ziran/bytes": "51a9f78b14c85bcc74dbcebb65acfabca9692662",
     "ziran/math": "739b9837dbefa7031235d99fc18692e4fe9711d8",
-    "ziran/python": "fdb2dcc7080e6e6177c0bc1f550f3ac6fb334f2d",
-    "ziran/python-compression": "8d78ef6f0ce065cc3d5fd01b4061eb8b4f5649d0",
-    "ziran/python-re": "38527bd3144e18b647a80105c72a58044df7172a",
+    "ziran/python": "4e97c41054cd1bac60a0ae6c532487d8d32d8455",
+    "ziran/python-compression": "52d7e27b2ac6a731c0a8743a89c6ce3ae6c48552",
+    "ziran/python-re": "b20680f873e28f88cbfdc24ee65ac5edfa686911",
     "ziran/statistics": "9cdc3c6ba0f04a47ce6e4b0f961fa51d3215be12",
-    "ziran/time": "27933f668066a553760d05d3ed6e9b690916762c"
+    "ziran/time": "553676bb86220983ea6a13448127fe6722361a4b"
   },
   "entries": {
     "numpy": {
@@ -25,6 +25,7 @@
   "hosts": {
     "include": [
       "numpy_dates.h",
+      "numpy_callable.h",
       "numpy_index.h",
       "numpy_io.h",
       "numpy_io_binary.h",

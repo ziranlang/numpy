@@ -3,14 +3,26 @@
 #include "py_numpy.h"
 
 static Value np_dtype_name(Value v);
-static Value np_typed_array(Value obj, Value dtype, int copy);
+static Value np_typed_array(Value obj, Value dtype, int copy_mode);
+static Value np_cast_one(Value name, Value x);
 
 static zx_value np_array(zx_value ctx, zx_value args) {
-  (void)ctx;
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   zx_value obj = py_require_arg(args, n, 0, kw, "object");
-  return np_typed_array(obj, py_arg(args, n, 1, kw, "dtype", zx_null()), zx_truth(ctx));
+  zx_value copy_v = py_arg(args, n, 2, kw, "copy", zxv_undefined());
+  /* Lua nil crosses the value boundary as undefined. Positional arity
+   * still distinguishes an explicit third argument from an omitted copy. */
+  if (zxv_equal(copy_v, zxv_undefined()) && zxv_length(args) == 3 && py_absent(kw)) {
+    copy_v = zxv_null();
+  }
+  /* null must be checked before py_absent: None is an explicit reuse
+   * request, not the array default. */
+  int copy_mode = zxv_equal(copy_v, zxv_null()) ? 0
+                  : py_absent(copy_v)           ? (zxv_truth(ctx) ? 2 : 0)
+                  : zxv_truth(copy_v)           ? 2
+                                                : 1;
+  return np_typed_array(obj, py_arg(args, n, 1, kw, "dtype", zx_null()), copy_mode);
 }
 
 static zx_value np_fill_ctor(zx_value mode_v, zx_value args) {
@@ -32,6 +44,62 @@ static zx_value np_fill_ctor(zx_value mode_v, zx_value args) {
   return np_make(data, shape, np_dtype_name(dtype));
 }
 
+static void np_arange_bound_throw(double v, const char *canon) {
+  if (v >= 9223372036854775808.0 || v < -9223372036854775808.0) {
+    py_throw("OverflowError", "Python int too large to convert to C long");
+  }
+  char buf[160];
+  snprintf(buf, sizeof(buf), "Python integer %.0f out of bounds for %s", v, canon);
+  py_throw("OverflowError", buf);
+}
+
+/* Canonical integer dtype ranges for the arange start/step bound checks.
+ * Upstream casts the start scalar strictly, weak-casts the step on the
+ * first in-loop addition (so step only raises once at least two values
+ * exist), and wraps later additions in dtype arithmetic. */
+static int np_int_bounds(Value name, double *lo, double *hi, const char **canon) {
+  if (zx_equal(name, "int8") || zx_equal(name, "byte")) {
+    *lo = -128.0;
+    *hi = 127.0;
+    *canon = "int8";
+  } else if (zx_equal(name, "int16") || zx_equal(name, "short")) {
+    *lo = -32768.0;
+    *hi = 32767.0;
+    *canon = "int16";
+  } else if (zx_equal(name, "int32") || zx_equal(name, "intc")) {
+    *lo = -2147483648.0;
+    *hi = 2147483647.0;
+    *canon = "int32";
+  } else if (zx_equal(name, "int64") || zx_equal(name, "int_") ||
+             zx_equal(name, "intp") || zx_equal(name, "long") ||
+             zx_equal(name, "longlong")) {
+    *lo = -9223372036854775808.0;
+    *hi = 9223372036854775808.0;
+    *canon = "int64";
+  } else if (zx_equal(name, "uint8") || zx_equal(name, "ubyte")) {
+    *lo = 0.0;
+    *hi = 255.0;
+    *canon = "uint8";
+  } else if (zx_equal(name, "uint16") || zx_equal(name, "ushort")) {
+    *lo = 0.0;
+    *hi = 65535.0;
+    *canon = "uint16";
+  } else if (zx_equal(name, "uint32") || zx_equal(name, "uintc")) {
+    *lo = 0.0;
+    *hi = 4294967295.0;
+    *canon = "uint32";
+  } else if (zx_equal(name, "uint64") || zx_equal(name, "uint_") ||
+             zx_equal(name, "uintp") || zx_equal(name, "ulong") ||
+             zx_equal(name, "ulonglong")) {
+    *lo = 0.0;
+    *hi = 18446744073709551616.0;
+    *canon = "uint64";
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
 static zx_value np_arange(zx_value ctx, zx_value args) {
   (void)ctx;
   zx_value kw;
@@ -47,13 +115,51 @@ static zx_value np_arange(zx_value ctx, zx_value args) {
   if (step == 0.0) {
     py_throw("ZeroDivisionError", "step cannot be zero");
   }
-  zx_value data = zxv_array();
-  size_t idx = 0;
-  for (double x = start; step > 0 ? x < stop - 1e-12 : x > stop + 1e-12; x += step) {
-    zxv_set(data, zxv_number((double)idx++), zxv_number(x));
+  zx_value dtype_v = py_arg(args, n, 3, kw, "dtype", zx_null());
+  if (!isfinite(start) || !isfinite(stop) || !isfinite(step)) {
+    py_throw("ValueError", "arange: cannot compute length");
   }
-  return np_make(data, py_tuple_from_array(zxv_list(zxv_number((double)idx))),
-                 zxv_string("float64"));
+  int integral = floor(start) == start && floor(stop) == stop && floor(step) == step;
+  double c;
+  if (integral) {
+    double diff = step > 0 ? stop - start : start - stop;
+    double mag = fabs(step);
+    c = floor(diff / mag) + (fmod(diff, mag) > 0 ? 1 : 0);
+  } else {
+    c = ceil((stop - start) / step);
+  }
+  /* Bound before the size_t cast: a huge finite count must not risk an
+   * out-of-range conversion; clamp negatives and NaN to an empty range. */
+  if (!(c >= 0)) {
+    c = 0;
+  }
+  if (c > 2147483647) {
+    py_throw("ValueError", "Maximum allowed size exceeded");
+  }
+  size_t count = (size_t)c;
+  zx_value name = py_absent(dtype_v) ? zxv_string(integral ? "int64" : "float64")
+                                     : np_dtype_name(dtype_v);
+  double blo = 0.0, bhi = 0.0;
+  const char *canon = "";
+  if (!py_absent(dtype_v) && np_int_bounds(name, &blo, &bhi, &canon)) {
+    if (start < blo || start > bhi) {
+      np_arange_bound_throw(start, canon);
+    }
+    if (count >= 2 && (step < blo || step > bhi)) {
+      np_arange_bound_throw(step, canon);
+    }
+  }
+  zx_value data = zxv_array();
+  for (size_t i = 0; i < count; i++) {
+    zxv_set(data, zxv_number((double)i), zxv_number(start + i * step));
+  }
+  if (!py_absent(dtype_v)) {
+    for (size_t i = 0; i < count; i++) {
+      zxv_set(data, zxv_number((double)i),
+              np_cast_one(name, zxv_get(data, zxv_number((double)i))));
+    }
+  }
+  return np_make(data, py_tuple_from_array(zxv_list(zxv_number((double)count))), name);
 }
 
 static zx_value np_linspace(zx_value ctx, zx_value args) {
@@ -185,6 +291,7 @@ static zx_value np_allclose(zx_value ctx, zx_value args) {
 #include "numpy_poly.h"
 #include "numpy_dates.h"
 #include "numpy_options.h"
+#include "numpy_callable.h"
 
 static void zx_module_init(void) {
   np_init_options();
@@ -263,163 +370,341 @@ static void zx_module_init(void) {
              "(...args: any[]) => any");
 
   np_constructors = zx_object();
-  zxv_export("sqrt", zxv_bind(np_elementwise, zx(NP_SQRT)), "(x: any) => any");
-  zxv_export("exp", zxv_bind(np_elementwise, zx(NP_EXP)), "(x: any) => any");
-  zxv_export("log", zxv_bind(np_elementwise, zx(NP_LOG)), "(x: any) => any");
-  zxv_export("sin", zxv_bind(np_elementwise, zx(NP_SIN)), "(x: any) => any");
-  zxv_export("cos", zxv_bind(np_elementwise, zx(NP_COS)), "(x: any) => any");
-  zxv_export("tan", zxv_bind(np_elementwise, zx(NP_TAN)), "(x: any) => any");
-  zxv_export("sinh", zxv_bind(np_elementwise, zx(NP_SINH)), "(x: any) => any");
-  zxv_export("cosh", zxv_bind(np_elementwise, zx(NP_COSH)), "(x: any) => any");
-  zxv_export("tanh", zxv_bind(np_elementwise, zx(NP_TANH)), "(x: any) => any");
-  zxv_export("fabs", zxv_bind(np_elementwise, zx(NP_FABS)), "(x: any) => any");
-  zxv_export("floor", zxv_bind(np_elementwise, zx(NP_FLOOR)), "(x: any) => any");
-  zxv_export("ceil", zxv_bind(np_elementwise, zx(NP_CEIL)), "(x: any) => any");
-  zxv_export("trunc", zxv_bind(np_elementwise, zx(NP_TRUNC)), "(x: any) => any");
-  zxv_export("log2", zxv_bind(np_elementwise, zx(NP_LOG2)), "(x: any) => any");
-  zxv_export("log10", zxv_bind(np_elementwise, zx(NP_LOG10)), "(x: any) => any");
-  zxv_export("log1p", zxv_bind(np_elementwise, zx(NP_LOG1P)), "(x: any) => any");
-  zxv_export("expm1", zxv_bind(np_elementwise, zx(NP_EXPM1)), "(x: any) => any");
-  zxv_export("cbrt", zxv_bind(np_elementwise, zx(NP_CBRT)), "(x: any) => any");
-  zxv_export("asin", zxv_bind(np_elementwise, zx(NP_ASIN)), "(x: any) => any");
-  zxv_export("arcsin", zxv_bind(np_elementwise, zx(NP_ARCSIN)), "(x: any) => any");
-  zxv_export("acos", zxv_bind(np_elementwise, zx(NP_ACOS)), "(x: any) => any");
-  zxv_export("arccos", zxv_bind(np_elementwise, zx(NP_ARCCOS)), "(x: any) => any");
-  zxv_export("atan", zxv_bind(np_elementwise, zx(NP_ATAN)), "(x: any) => any");
-  zxv_export("arctan", zxv_bind(np_elementwise, zx(NP_ARCTAN)), "(x: any) => any");
-  zxv_export("asinh", zxv_bind(np_elementwise, zx(NP_ASINH)), "(x: any) => any");
-  zxv_export("arcsinh", zxv_bind(np_elementwise, zx(NP_ARCSINH)), "(x: any) => any");
-  zxv_export("acosh", zxv_bind(np_elementwise, zx(NP_ACOSH)), "(x: any) => any");
-  zxv_export("arccosh", zxv_bind(np_elementwise, zx(NP_ARCCOSH)), "(x: any) => any");
-  zxv_export("atanh", zxv_bind(np_elementwise, zx(NP_ATANH)), "(x: any) => any");
-  zxv_export("arctanh", zxv_bind(np_elementwise, zx(NP_ARCTANH)), "(x: any) => any");
-  zxv_export("abs", zxv_bind(np_elementwise, zx(NP_ABS)), "(x: any) => any");
-  zxv_export("absolute", zxv_bind(np_elementwise, zx(NP_ABS)), "(x: any) => any");
-  zxv_export("exp2", zxv_bind(np_elementwise, zx(NP_EXP2)), "(x: any) => any");
-  zxv_export("square", zxv_bind(np_elementwise, zx(NP_SQUARE)), "(x: any) => any");
-  zxv_export("negative", zxv_bind(np_elementwise, zx(NP_NEGATIVE)), "(x: any) => any");
-  zxv_export("positive", zxv_bind(np_elementwise, zx(NP_POSITIVE)), "(x: any) => any");
+  zxv_export(
+      "sqrt", np_ufun(zxv_bind(np_elementwise, zx(NP_SQRT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "exp", np_ufun(zxv_bind(np_elementwise, zx(NP_EXP)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "log", np_ufun(zxv_bind(np_elementwise, zx(NP_LOG)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "sin", np_ufun(zxv_bind(np_elementwise, zx(NP_SIN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "cos", np_ufun(zxv_bind(np_elementwise, zx(NP_COS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "tan", np_ufun(zxv_bind(np_elementwise, zx(NP_TAN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "sinh", np_ufun(zxv_bind(np_elementwise, zx(NP_SINH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "cosh", np_ufun(zxv_bind(np_elementwise, zx(NP_COSH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "tanh", np_ufun(zxv_bind(np_elementwise, zx(NP_TANH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "fabs", np_ufun(zxv_bind(np_elementwise, zx(NP_FABS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "floor", np_ufun(zxv_bind(np_elementwise, zx(NP_FLOOR)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "ceil", np_ufun(zxv_bind(np_elementwise, zx(NP_CEIL)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "trunc", np_ufun(zxv_bind(np_elementwise, zx(NP_TRUNC)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "log2", np_ufun(zxv_bind(np_elementwise, zx(NP_LOG2)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "log10", np_ufun(zxv_bind(np_elementwise, zx(NP_LOG10)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "log1p", np_ufun(zxv_bind(np_elementwise, zx(NP_LOG1P)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "expm1", np_ufun(zxv_bind(np_elementwise, zx(NP_EXPM1)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "cbrt", np_ufun(zxv_bind(np_elementwise, zx(NP_CBRT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "asin", np_ufun(zxv_bind(np_elementwise, zx(NP_ASIN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arcsin", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCSIN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "acos", np_ufun(zxv_bind(np_elementwise, zx(NP_ACOS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arccos", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCCOS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "atan", np_ufun(zxv_bind(np_elementwise, zx(NP_ATAN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arctan", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCTAN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "asinh", np_ufun(zxv_bind(np_elementwise, zx(NP_ASINH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arcsinh", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCSINH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "acosh", np_ufun(zxv_bind(np_elementwise, zx(NP_ACOSH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arccosh", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCCOSH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "atanh", np_ufun(zxv_bind(np_elementwise, zx(NP_ATANH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "arctanh", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCTANH)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "abs", np_ufun(zxv_bind(np_elementwise, zx(NP_ABS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "absolute", np_ufun(zxv_bind(np_elementwise, zx(NP_ABS)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "exp2", np_ufun(zxv_bind(np_elementwise, zx(NP_EXP2)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "square", np_ufun(zxv_bind(np_elementwise, zx(NP_SQUARE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "negative", np_ufun(zxv_bind(np_elementwise, zx(NP_NEGATIVE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "positive", np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("real", zxv_bind(np_elementwise, zx(NP_POSITIVE)), "(x: any) => any");
   zxv_export("real_if_close", zxv_bind(np_elementwise, zx(NP_POSITIVE)),
              "(x: any) => any");
-  zxv_export("conj", zxv_bind(np_elementwise, zx(NP_POSITIVE)), "(x: any) => any");
-  zxv_export("conjugate", zxv_bind(np_elementwise, zx(NP_POSITIVE)), "(x: any) => any");
+  zxv_export(
+      "conj", np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "conjugate", np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("imag", zxv_bind(np_elementwise, zx(NP_IMAG)), "(x: any) => any");
-  zxv_export("rad2deg", zxv_bind(np_elementwise, zx(NP_RAD2DEG)), "(x: any) => any");
-  zxv_export("degrees", zxv_bind(np_elementwise, zx(NP_RAD2DEG)), "(x: any) => any");
-  zxv_export("deg2rad", zxv_bind(np_elementwise, zx(NP_DEG2RAD)), "(x: any) => any");
-  zxv_export("radians", zxv_bind(np_elementwise, zx(NP_DEG2RAD)), "(x: any) => any");
-  zxv_export("rint", zxv_bind(np_elementwise, zx(NP_RINT)), "(x: any) => any");
+  zxv_export(
+      "rad2deg", np_ufun(zxv_bind(np_elementwise, zx(NP_RAD2DEG)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "degrees", np_ufun(zxv_bind(np_elementwise, zx(NP_RAD2DEG)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "deg2rad", np_ufun(zxv_bind(np_elementwise, zx(NP_DEG2RAD)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "radians", np_ufun(zxv_bind(np_elementwise, zx(NP_DEG2RAD)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "rint", np_ufun(zxv_bind(np_elementwise, zx(NP_RINT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("round", zxv_bind(np_elementwise, zx(NP_ROUND)),
              "(x: any, decimals?: number) => any");
   zxv_export("around", zxv_bind(np_elementwise, zx(NP_ROUND)),
              "(x: any, decimals?: number) => any");
   zxv_export("fix", zxv_bind(np_elementwise, zx(NP_FIX)), "(x: any) => any");
-  zxv_export("sign", zxv_bind(np_elementwise, zx(NP_SIGN)), "(x: any) => any");
+  zxv_export(
+      "sign", np_ufun(zxv_bind(np_elementwise, zx(NP_SIGN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("sinc", zxv_bind(np_elementwise, zx(NP_SINC)), "(x: any) => any");
-  zxv_export("spacing", zxv_bind(np_elementwise, zx(NP_SPACING)), "(x: any) => any");
+  zxv_export(
+      "spacing", np_ufun(zxv_bind(np_elementwise, zx(NP_SPACING)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("angle", zxv_bind(np_elementwise, zx(NP_ANGLE)), "(x: any) => any");
-  zxv_export("reciprocal", zxv_bind(np_elementwise, zx(NP_RECIPROCAL)),
-             "(x: any) => any");
+  zxv_export(
+      "reciprocal", np_ufun(zxv_bind(np_elementwise, zx(NP_RECIPROCAL)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("nan_to_num", zxv_bind(np_elementwise, zx(NP_NAN_TO_NUM)),
              "(x: any) => any");
   zxv_export("i0", zxv_bind(np_elementwise, zx(NP_I0)), "(x: any) => any");
-  zxv_export("bitwise_invert", zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)),
-             "(x: any) => any");
-  zxv_export("bitwise_not", zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)),
-             "(x: any) => any");
-  zxv_export("invert", zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)),
-             "(x: any) => any");
-  zxv_export("bitwise_count", zxv_bind(np_elementwise, zx(NP_BITWISE_COUNT)),
-             "(x: any) => any");
-  zxv_export("isfinite", zxv_bind(np_elementwise, zx(NP_ISFINITE)), "(x: any) => any");
-  zxv_export("isinf", zxv_bind(np_elementwise, zx(NP_ISINF)), "(x: any) => any");
-  zxv_export("isnan", zxv_bind(np_elementwise, zx(NP_ISNAN)), "(x: any) => any");
+  zxv_export(
+      "bitwise_invert",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "bitwise_not",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "invert", np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_INVERT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "bitwise_count",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_COUNT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "isfinite", np_ufun(zxv_bind(np_elementwise, zx(NP_ISFINITE)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "isinf", np_ufun(zxv_bind(np_elementwise, zx(NP_ISINF)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "isnan", np_ufun(zxv_bind(np_elementwise, zx(NP_ISNAN)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("isneginf", zxv_bind(np_elementwise, zx(NP_ISNEGINF)), "(x: any) => any");
   zxv_export("isposinf", zxv_bind(np_elementwise, zx(NP_ISPOSINF)), "(x: any) => any");
-  zxv_export("logical_not", zxv_bind(np_elementwise, zx(NP_LOGICAL_NOT)),
-             "(x: any) => any");
-  zxv_export("signbit", zxv_bind(np_elementwise, zx(NP_SIGNBIT)), "(x: any) => any");
+  zxv_export(
+      "logical_not",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_LOGICAL_NOT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
+  zxv_export(
+      "signbit", np_ufun(zxv_bind(np_elementwise, zx(NP_SIGNBIT)), 1, zx_null()),
+      "((x: any) => any) & { nin: number; nout: number; identity: number | null }");
   zxv_export("iscomplex", zxv_bind(np_elementwise, zx(NP_ISCOMPLEX)),
              "(x: any) => any");
   zxv_export("isreal", zxv_bind(np_elementwise, zx(NP_ISREAL)), "(x: any) => any");
-  zxv_export("add", zxv_bind(np_elementwise, zx(NP_ADD)), "(x: any, y: any) => any");
-  zxv_export("subtract", zxv_bind(np_elementwise, zx(NP_SUBTRACT)),
-             "(x: any, y: any) => any");
-  zxv_export("multiply", zxv_bind(np_elementwise, zx(NP_MULTIPLY)),
-             "(x: any, y: any) => any");
-  zxv_export("power", zxv_bind(np_elementwise, zx(NP_POWER)),
-             "(x: any, y: any) => any");
-  zxv_export("pow", zxv_bind(np_elementwise, zx(NP_POWER)), "(x: any, y: any) => any");
-  zxv_export("float_power", zxv_bind(np_elementwise, zx(NP_POWER)),
-             "(x: any, y: any) => any");
-  zxv_export("divide", zxv_bind(np_elementwise, zx(NP_DIVIDE)),
-             "(x: any, y: any) => any");
-  zxv_export("true_divide", zxv_bind(np_elementwise, zx(NP_DIVIDE)),
-             "(x: any, y: any) => any");
-  zxv_export("floor_divide", zxv_bind(np_elementwise, zx(NP_FLOOR_DIVIDE)),
-             "(x: any, y: any) => any");
-  zxv_export("mod", zxv_bind(np_elementwise, zx(NP_MOD)), "(x: any, y: any) => any");
-  zxv_export("remainder", zxv_bind(np_elementwise, zx(NP_MOD)),
-             "(x: any, y: any) => any");
-  zxv_export("fmod", zxv_bind(np_elementwise, zx(NP_FMOD)), "(x: any, y: any) => any");
-  zxv_export("arctan2", zxv_bind(np_elementwise, zx(NP_ARCTAN2)),
-             "(x: any, y: any) => any");
-  zxv_export("atan2", zxv_bind(np_elementwise, zx(NP_ARCTAN2)),
-             "(x: any, y: any) => any");
-  zxv_export("copysign", zxv_bind(np_elementwise, zx(NP_COPYSIGN)),
-             "(x: any, y: any) => any");
-  zxv_export("hypot", zxv_bind(np_elementwise, zx(NP_HYPOT)),
-             "(x: any, y: any) => any");
-  zxv_export("minimum", zxv_bind(np_elementwise, zx(NP_MINIMUM)),
-             "(x: any, y: any) => any");
-  zxv_export("maximum", zxv_bind(np_elementwise, zx(NP_MAXIMUM)),
-             "(x: any, y: any) => any");
-  zxv_export("fmin", zxv_bind(np_elementwise, zx(NP_FMIN)), "(x: any, y: any) => any");
-  zxv_export("fmax", zxv_bind(np_elementwise, zx(NP_FMAX)), "(x: any, y: any) => any");
-  zxv_export("heaviside", zxv_bind(np_elementwise, zx(NP_HEAVISIDE)),
-             "(x: any, y: any) => any");
-  zxv_export("ldexp", zxv_bind(np_elementwise, zx(NP_LDEXP)),
-             "(x: any, y: any) => any");
-  zxv_export("nextafter", zxv_bind(np_elementwise, zx(NP_NEXTAFTER)),
-             "(x: any, y: any) => any");
-  zxv_export("logaddexp", zxv_bind(np_elementwise, zx(NP_LOGADDEXP)),
-             "(x: any, y: any) => any");
-  zxv_export("logaddexp2", zxv_bind(np_elementwise, zx(NP_LOGADDEXP2)),
-             "(x: any, y: any) => any");
-  zxv_export("gcd", zxv_bind(np_elementwise, zx(NP_GCD)), "(x: any, y: any) => any");
-  zxv_export("lcm", zxv_bind(np_elementwise, zx(NP_LCM)), "(x: any, y: any) => any");
-  zxv_export("bitwise_and", zxv_bind(np_elementwise, zx(NP_BITWISE_AND)),
-             "(x: any, y: any) => any");
-  zxv_export("bitwise_xor", zxv_bind(np_elementwise, zx(NP_BITWISE_XOR)),
-             "(x: any, y: any) => any");
-  zxv_export("bitwise_or", zxv_bind(np_elementwise, zx(NP_BITWISE_OR)),
-             "(x: any, y: any) => any");
-  zxv_export("left_shift", zxv_bind(np_elementwise, zx(NP_LEFT_SHIFT)),
-             "(x: any, y: any) => any");
-  zxv_export("bitwise_left_shift", zxv_bind(np_elementwise, zx(NP_LEFT_SHIFT)),
-             "(x: any, y: any) => any");
-  zxv_export("right_shift", zxv_bind(np_elementwise, zx(NP_RIGHT_SHIFT)),
-             "(x: any, y: any) => any");
-  zxv_export("bitwise_right_shift", zxv_bind(np_elementwise, zx(NP_RIGHT_SHIFT)),
-             "(x: any, y: any) => any");
-  zxv_export("less", zxv_bind(np_elementwise, zx(NP_LESS)), "(x: any, y: any) => any");
-  zxv_export("less_equal", zxv_bind(np_elementwise, zx(NP_LESS_EQUAL)),
-             "(x: any, y: any) => any");
-  zxv_export("greater", zxv_bind(np_elementwise, zx(NP_GREATER)),
-             "(x: any, y: any) => any");
-  zxv_export("greater_equal", zxv_bind(np_elementwise, zx(NP_GREATER_EQUAL)),
-             "(x: any, y: any) => any");
-  zxv_export("equal", zxv_bind(np_elementwise, zx(NP_EQUAL)),
-             "(x: any, y: any) => any");
-  zxv_export("not_equal", zxv_bind(np_elementwise, zx(NP_NOT_EQUAL)),
-             "(x: any, y: any) => any");
-  zxv_export("logical_and", zxv_bind(np_elementwise, zx(NP_LOGICAL_AND)),
-             "(x: any, y: any) => any");
-  zxv_export("logical_or", zxv_bind(np_elementwise, zx(NP_LOGICAL_OR)),
-             "(x: any, y: any) => any");
-  zxv_export("logical_xor", zxv_bind(np_elementwise, zx(NP_LOGICAL_XOR)),
-             "(x: any, y: any) => any");
+  zxv_export(
+      "add", np_ufun(zxv_bind(np_elementwise, zx(NP_ADD)), 2, zx(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export("subtract",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_SUBTRACT)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export(
+      "multiply", np_ufun(zxv_bind(np_elementwise, zx(NP_MULTIPLY)), 2, zx(1)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export("power", np_ufun(zxv_bind(np_elementwise, zx(NP_POWER)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("pow", np_ufun(zxv_bind(np_elementwise, zx(NP_POWER)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("float_power",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_POWER)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("divide", np_ufun(zxv_bind(np_elementwise, zx(NP_DIVIDE)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("true_divide",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_DIVIDE)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("floor_divide",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_FLOOR_DIVIDE)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("mod", np_ufun(zxv_bind(np_elementwise, zx(NP_MOD)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("remainder", np_ufun(zxv_bind(np_elementwise, zx(NP_MOD)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("fmod", np_ufun(zxv_bind(np_elementwise, zx(NP_FMOD)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("arctan2", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCTAN2)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("atan2", np_ufun(zxv_bind(np_elementwise, zx(NP_ARCTAN2)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("copysign",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_COPYSIGN)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export(
+      "hypot", np_ufun(zxv_bind(np_elementwise, zx(NP_HYPOT)), 2, zx(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export("minimum", np_ufun(zxv_bind(np_elementwise, zx(NP_MINIMUM)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("maximum", np_ufun(zxv_bind(np_elementwise, zx(NP_MAXIMUM)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("fmin", np_ufun(zxv_bind(np_elementwise, zx(NP_FMIN)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("fmax", np_ufun(zxv_bind(np_elementwise, zx(NP_FMAX)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("heaviside",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_HEAVISIDE)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("ldexp", np_ufun(zxv_bind(np_elementwise, zx(NP_LDEXP)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("nextafter",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_NEXTAFTER)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export(
+      "logaddexp",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_LOGADDEXP)), 2, zxv_number(-INFINITY)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export(
+      "logaddexp2",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_LOGADDEXP2)), 2, zxv_number(-INFINITY)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export(
+      "gcd", np_ufun(zxv_bind(np_elementwise, zx(NP_GCD)), 2, zx(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export("lcm", np_ufun(zxv_bind(np_elementwise, zx(NP_LCM)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export(
+      "bitwise_and", np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_AND)), 2, zx(-1)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export(
+      "bitwise_xor", np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_XOR)), 2, zx(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export(
+      "bitwise_or", np_ufun(zxv_bind(np_elementwise, zx(NP_BITWISE_OR)), 2, zx(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: number }");
+  zxv_export("left_shift",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_LEFT_SHIFT)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("bitwise_left_shift",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_LEFT_SHIFT)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("right_shift",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_RIGHT_SHIFT)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("bitwise_right_shift",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_RIGHT_SHIFT)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("less", np_ufun(zxv_bind(np_elementwise, zx(NP_LESS)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("less_equal",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_LESS_EQUAL)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("greater", np_ufun(zxv_bind(np_elementwise, zx(NP_GREATER)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("greater_equal",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_GREATER_EQUAL)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("equal", np_ufun(zxv_bind(np_elementwise, zx(NP_EQUAL)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export("not_equal",
+             np_ufun(zxv_bind(np_elementwise, zx(NP_NOT_EQUAL)), 2, zx_null()),
+             "((x: any, y: any) => any) & { nin: number; nout: number; identity: "
+             "number | null }");
+  zxv_export(
+      "logical_and",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_LOGICAL_AND)), 2, zx_bool(1)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: boolean }");
+  zxv_export(
+      "logical_or", np_ufun(zxv_bind(np_elementwise, zx(NP_LOGICAL_OR)), 2, zx_bool(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: boolean }");
+  zxv_export(
+      "logical_xor",
+      np_ufun(zxv_bind(np_elementwise, zx(NP_LOGICAL_XOR)), 2, zx_bool(0)),
+      "((x: any, y: any) => any) & { nin: number; nout: number; identity: boolean }");
   zxv_export("isclose", zxv_bind(np_elementwise, zx(NP_ISCLOSE)),
              "(x: any, y: any, rtol?: number, atol?: number) => any");
   zxv_export("modf", zxv_bind(np_pair, zx("modf")), "(...args: any[]) => any");
@@ -803,6 +1088,23 @@ static void zx_module_init(void) {
              "(...args: any[]) => any");
   zxv_export("fromstring", zxv_bind(np_numeric, zx("fromstring")),
              "(...args: any[]) => any");
+  zxv_export("vectorize", zxv_bind(np_vectorize, zxv_undefined()),
+             "(pyfunc: any) => any");
+  zxv_export("frompyfunc", zxv_bind(np_frompyfunc, zxv_undefined()),
+             "(func: any, nin: number, nout: number) => any");
+  zxv_export("fromfunction", zxv_bind(np_fromfunction, zxv_undefined()),
+             "(func: any, shape: any, dtype?: any) => any");
+  zxv_export("apply_along_axis", zxv_bind(np_apply_along_axis, zxv_undefined()),
+             "(func1d: any, axis: number, array: any) => any");
+  zxv_export("apply_over_axes", zxv_bind(np_apply_over_axes, zxv_undefined()),
+             "(func: any, a: any, axes: any) => any");
+  zxv_export("ndenumerate", zxv_bind(np_ndenumerate, zxv_undefined()),
+             "(array: any) => any");
+  zxv_export("ndindex", zxv_bind(np_ndindex, zxv_undefined()),
+             "(...shape: any[]) => any");
+  zxv_export("nditer", zxv_bind(np_nditer, zxv_undefined()), "(op: any) => any");
+  zxv_export("emath", np_emath_namespace(), "any");
+  zxv_export("exceptions", np_exceptions_namespace(), "any");
   NP_LINALG_EXPORTS();
   zxv_export("bartlett", zxv_bind(np_signal, zx("bartlett")),
              "(...args: any[]) => any");
@@ -829,9 +1131,9 @@ static void zx_module_init(void) {
   zxv_export("inf", zxv_number(INFINITY), "number");
   zxv_export("nan", zxv_number(NAN), "number");
   zxv_export("array", zxv_bind(np_array, zxv_boolean(1)),
-             "(object: any, dtype?: any) => any");
+             "(object: any, dtype?: any, copy?: boolean | null) => any");
   zxv_export("asarray", zxv_bind(np_array, zxv_undefined()),
-             "(a: any, dtype?: any) => any");
+             "(a: any, dtype?: any, copy?: boolean | null) => any");
   zxv_export("zeros", zxv_bind(np_fill_ctor, zxv_number(0)),
              "(shape: any, dtype?: any) => any");
   zxv_export("ones", zxv_bind(np_fill_ctor, zxv_number(1)),
@@ -841,7 +1143,7 @@ static void zx_module_init(void) {
   zxv_export("full", zxv_bind(np_fill_ctor, zxv_number(2)),
              "(shape: any, fill_value: number, dtype?: any) => any");
   zxv_export("arange", zxv_bind(np_arange, zxv_undefined()),
-             "(start: number, stop?: number, step?: number) => any");
+             "(start: number, stop?: number, step?: number, dtype?: any) => any");
   zxv_export("linspace", zxv_bind(np_linspace, zxv_undefined()),
              "(start: number, stop: number, num?: number, endpoint?: boolean) => any");
   zxv_export("eye", zxv_bind(np_eye, zxv_undefined()),

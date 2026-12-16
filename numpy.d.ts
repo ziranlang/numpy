@@ -86,118 +86,510 @@ export declare const binary_repr: (...args: any[]) => any;
 export declare const array2string: (...args: any[]) => any;
 export declare const array_repr: (...args: any[]) => any;
 export declare const array_str: (...args: any[]) => any;
-export declare const sqrt: (x: any) => any;
-export declare const exp: (x: any) => any;
-export declare const log: (x: any) => any;
-export declare const sin: (x: any) => any;
-export declare const cos: (x: any) => any;
-export declare const tan: (x: any) => any;
-export declare const sinh: (x: any) => any;
-export declare const cosh: (x: any) => any;
-export declare const tanh: (x: any) => any;
-export declare const fabs: (x: any) => any;
-export declare const floor: (x: any) => any;
-export declare const ceil: (x: any) => any;
-export declare const trunc: (x: any) => any;
-export declare const log2: (x: any) => any;
-export declare const log10: (x: any) => any;
-export declare const log1p: (x: any) => any;
-export declare const expm1: (x: any) => any;
-export declare const cbrt: (x: any) => any;
-export declare const asin: (x: any) => any;
-export declare const arcsin: (x: any) => any;
-export declare const acos: (x: any) => any;
-export declare const arccos: (x: any) => any;
-export declare const atan: (x: any) => any;
-export declare const arctan: (x: any) => any;
-export declare const asinh: (x: any) => any;
-export declare const arcsinh: (x: any) => any;
-export declare const acosh: (x: any) => any;
-export declare const arccosh: (x: any) => any;
-export declare const atanh: (x: any) => any;
-export declare const arctanh: (x: any) => any;
-export declare const abs: (x: any) => any;
-export declare const absolute: (x: any) => any;
-export declare const exp2: (x: any) => any;
-export declare const square: (x: any) => any;
-export declare const negative: (x: any) => any;
-export declare const positive: (x: any) => any;
+export declare const sqrt: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const exp: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const log: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const sin: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const cos: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const tan: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const sinh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const cosh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const tanh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const fabs: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const floor: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const ceil: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const trunc: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const log2: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const log10: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const log1p: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const expm1: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const cbrt: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const asin: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arcsin: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const acos: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arccos: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const atan: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arctan: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const asinh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arcsinh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const acosh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arccosh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const atanh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arctanh: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const abs: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const absolute: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const exp2: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const square: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const negative: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const positive: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const real: (x: any) => any;
 export declare const real_if_close: (x: any) => any;
-export declare const conj: (x: any) => any;
-export declare const conjugate: (x: any) => any;
+export declare const conj: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const conjugate: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const imag: (x: any) => any;
-export declare const rad2deg: (x: any) => any;
-export declare const degrees: (x: any) => any;
-export declare const deg2rad: (x: any) => any;
-export declare const radians: (x: any) => any;
-export declare const rint: (x: any) => any;
+export declare const rad2deg: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const degrees: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const deg2rad: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const radians: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const rint: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const round: (x: any, decimals?: number) => any;
 export declare const around: (x: any, decimals?: number) => any;
 export declare const fix: (x: any) => any;
-export declare const sign: (x: any) => any;
+export declare const sign: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const sinc: (x: any) => any;
-export declare const spacing: (x: any) => any;
+export declare const spacing: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const angle: (x: any) => any;
-export declare const reciprocal: (x: any) => any;
+export declare const reciprocal: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const nan_to_num: (x: any) => any;
 export declare const i0: (x: any) => any;
-export declare const bitwise_invert: (x: any) => any;
-export declare const bitwise_not: (x: any) => any;
-export declare const invert: (x: any) => any;
-export declare const bitwise_count: (x: any) => any;
-export declare const isfinite: (x: any) => any;
-export declare const isinf: (x: any) => any;
-export declare const isnan: (x: any) => any;
+export declare const bitwise_invert: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const bitwise_not: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const invert: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const bitwise_count: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const isfinite: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const isinf: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const isnan: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const isneginf: (x: any) => any;
 export declare const isposinf: (x: any) => any;
-export declare const logical_not: (x: any) => any;
-export declare const signbit: (x: any) => any;
+export declare const logical_not: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const signbit: ((x: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
 export declare const iscomplex: (x: any) => any;
 export declare const isreal: (x: any) => any;
-export declare const add: (x: any, y: any) => any;
-export declare const subtract: (x: any, y: any) => any;
-export declare const multiply: (x: any, y: any) => any;
-export declare const power: (x: any, y: any) => any;
-export declare const pow: (x: any, y: any) => any;
-export declare const float_power: (x: any, y: any) => any;
-export declare const divide: (x: any, y: any) => any;
-export declare const true_divide: (x: any, y: any) => any;
-export declare const floor_divide: (x: any, y: any) => any;
-export declare const mod: (x: any, y: any) => any;
-export declare const remainder: (x: any, y: any) => any;
-export declare const fmod: (x: any, y: any) => any;
-export declare const arctan2: (x: any, y: any) => any;
-export declare const atan2: (x: any, y: any) => any;
-export declare const copysign: (x: any, y: any) => any;
-export declare const hypot: (x: any, y: any) => any;
-export declare const minimum: (x: any, y: any) => any;
-export declare const maximum: (x: any, y: any) => any;
-export declare const fmin: (x: any, y: any) => any;
-export declare const fmax: (x: any, y: any) => any;
-export declare const heaviside: (x: any, y: any) => any;
-export declare const ldexp: (x: any, y: any) => any;
-export declare const nextafter: (x: any, y: any) => any;
-export declare const logaddexp: (x: any, y: any) => any;
-export declare const logaddexp2: (x: any, y: any) => any;
-export declare const gcd: (x: any, y: any) => any;
-export declare const lcm: (x: any, y: any) => any;
-export declare const bitwise_and: (x: any, y: any) => any;
-export declare const bitwise_xor: (x: any, y: any) => any;
-export declare const bitwise_or: (x: any, y: any) => any;
-export declare const left_shift: (x: any, y: any) => any;
-export declare const bitwise_left_shift: (x: any, y: any) => any;
-export declare const right_shift: (x: any, y: any) => any;
-export declare const bitwise_right_shift: (x: any, y: any) => any;
-export declare const less: (x: any, y: any) => any;
-export declare const less_equal: (x: any, y: any) => any;
-export declare const greater: (x: any, y: any) => any;
-export declare const greater_equal: (x: any, y: any) => any;
-export declare const equal: (x: any, y: any) => any;
-export declare const not_equal: (x: any, y: any) => any;
-export declare const logical_and: (x: any, y: any) => any;
-export declare const logical_or: (x: any, y: any) => any;
-export declare const logical_xor: (x: any, y: any) => any;
+export declare const add: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const subtract: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const multiply: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const power: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const pow: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const float_power: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const divide: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const true_divide: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const floor_divide: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const mod: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const remainder: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const fmod: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const arctan2: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const atan2: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const copysign: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const hypot: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const minimum: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const maximum: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const fmin: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const fmax: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const heaviside: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const ldexp: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const nextafter: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const logaddexp: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const logaddexp2: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const gcd: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const lcm: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const bitwise_and: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const bitwise_xor: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const bitwise_or: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number;
+};
+export declare const left_shift: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const bitwise_left_shift: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const right_shift: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const bitwise_right_shift: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const less: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const less_equal: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const greater: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const greater_equal: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const equal: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const not_equal: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: number | null;
+};
+export declare const logical_and: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: boolean;
+};
+export declare const logical_or: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: boolean;
+};
+export declare const logical_xor: ((x: any, y: any) => any) & {
+  nin: number;
+  nout: number;
+  identity: boolean;
+};
 export declare const isclose: (x: any, y: any, rtol?: number, atol?: number) => any;
 export declare const modf: (...args: any[]) => any;
 export declare const frexp: (...args: any[]) => any;
@@ -448,6 +840,16 @@ export declare const fromiter: (...args: any[]) => any;
 export declare const frombuffer: (...args: any[]) => any;
 export declare const from_dlpack: (...args: any[]) => any;
 export declare const fromstring: (...args: any[]) => any;
+export declare const vectorize: (pyfunc: any) => any;
+export declare const frompyfunc: (func: any, nin: number, nout: number) => any;
+export declare const fromfunction: (func: any, shape: any, dtype?: any) => any;
+export declare const apply_along_axis: (func1d: any, axis: number, array: any) => any;
+export declare const apply_over_axes: (func: any, a: any, axes: any) => any;
+export declare const ndenumerate: (array: any) => any;
+export declare const ndindex: (...shape: any[]) => any;
+export declare const nditer: (op: any) => any;
+export declare const emath: any;
+export declare const exceptions: any;
 export declare const dot: (a: any, b: any, out?: any) => any;
 export declare const inner: (a: any, b: any) => any;
 export declare const outer: (a: any, b: any, out?: any) => any;
@@ -507,13 +909,18 @@ export declare const pi: number;
 export declare const e: number;
 export declare const inf: number;
 export declare const nan: number;
-export declare const array: (object: any, dtype?: any) => any;
-export declare const asarray: (a: any, dtype?: any) => any;
+export declare const array: (object: any, dtype?: any, copy?: boolean | null) => any;
+export declare const asarray: (a: any, dtype?: any, copy?: boolean | null) => any;
 export declare const zeros: (shape: any, dtype?: any) => any;
 export declare const ones: (shape: any, dtype?: any) => any;
 export declare const empty: (shape: any, dtype?: any) => any;
 export declare const full: (shape: any, fill_value: number, dtype?: any) => any;
-export declare const arange: (start: number, stop?: number, step?: number) => any;
+export declare const arange: (
+  start: number,
+  stop?: number,
+  step?: number,
+  dtype?: any
+) => any;
 export declare const linspace: (
   start: number,
   stop: number,

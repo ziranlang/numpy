@@ -146,7 +146,7 @@ static Value np_numeric(Value op, Value args) {
     if (count > j) {
       py_throw("ValueError", "iterator too short");
     }
-    return np_typed_array(out, y, 1);
+    return np_typed_array(out, y, 2);
   }
   if (zx_equal(op, "logspace") || zx_equal(op, "geomspace")) {
     int geo = zx_equal(op, "geomspace"),

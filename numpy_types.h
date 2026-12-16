@@ -204,7 +204,7 @@ static Value np_scalar_ctor(Value name, Value args) {
     return out;
   }
   if (zxv_is_array(v) || np_is_array(v)) {
-    return np_typed_array(v, name, 1);
+    return np_typed_array(v, name, 2);
   }
   return np_cast_one(name, v);
 }
@@ -413,15 +413,80 @@ static Value np_type_query(Value op, Value args) {
   return np_descriptor(a);
 }
 
-static Value np_typed_array(Value obj, Value dtype, int copy) {
-  if (!copy && np_is_array(obj) &&
-      (py_absent(dtype) || zx_equal(np_dtype_name(dtype), np_dtype_name(obj)))) {
+/* NumPy promotes leaves as str > complex128 > float64 > int64 > bool;
+ * unknown leaves force object dtype. Complex numbers are stored as
+ * {real, imag} props and must never pass through numeric casts. */
+static const char *np_infer_leaf(Value v) {
+  if (zxv_is_string(v)) {
+    return "str";
+  }
+  if (zxv_is_number(v)) {
+    double x = zxv_as_number(v);
+    return floor(x) == x && fabs(x) < 4503599627370496.0 ? "int64" : "float64";
+  }
+  if (zxv_equal(zxv_typeof(v), zxv_string("boolean"))) {
+    return "bool";
+  }
+  if (!py_absent(v) && !zxv_is_array(v) && !np_is_array(v) &&
+      !py_absent(zxv_get(v, zxv_string("real"))) &&
+      !py_absent(zxv_get(v, zxv_string("imag")))) {
+    return "complex128";
+  }
+  return NULL;
+}
+
+static int np_infer_rank(const char *name) {
+  if (strcmp(name, "str") == 0) {
+    return 0;
+  }
+  if (strcmp(name, "complex128") == 0) {
+    return 1;
+  }
+  if (strcmp(name, "float64") == 0) {
+    return 2;
+  }
+  if (strcmp(name, "int64") == 0) {
+    return 3;
+  }
+  return 4;
+}
+
+static const char *np_infer_dtype(Value data) {
+  const char *out = NULL;
+  int rank = 5;
+  for (int i = 0; i < zx_length(data); i++) {
+    const char *leaf = np_infer_leaf(zx_get(data, i));
+    if (!leaf) {
+      return "object";
+    }
+    int r = np_infer_rank(leaf);
+    if (r < rank) {
+      rank = r;
+      out = leaf;
+    }
+  }
+  return out ? out : "float64";
+}
+
+/* copy_mode: 0 = reuse when possible (copy None), 1 = never copy (False),
+ * 2 = always copy (True / np.array default). */
+static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
+  int matches = np_is_array(obj) && (py_absent(dtype) || zx_equal(np_dtype_name(dtype),
+                                                                  np_dtype_name(obj)));
+  if (copy_mode == 0 && matches) {
     return obj;
+  }
+  if (copy_mode == 1 && matches) {
+    return obj;
+  }
+  if (copy_mode == 1) {
+    py_throw("ValueError",
+             "Unable to avoid copy while creating an array as requested.");
   }
   Value shape;
   Value data = np_from_nested(obj, &shape);
   Value name = py_absent(dtype)
-                   ? (np_is_array(obj) ? np_dtype_name(obj) : zx("float64"))
+                   ? (np_is_array(obj) ? np_dtype_name(obj) : zx(np_infer_dtype(data)))
                    : np_dtype_name(dtype);
   if (!py_absent(dtype)) {
     for (int i = 0; i < zx_length(data); i++) {
@@ -461,7 +526,9 @@ static Value np_array_query(Value op, Value args) {
   Value out =
       np_typed_array(x, y,
                      zx_equal(op, "copy") || zx_equal(op, "astype") ||
-                         zx_equal(op, "matrix") || zx_equal(op, "asfortranarray"));
+                             zx_equal(op, "matrix") || zx_equal(op, "asfortranarray")
+                         ? 2
+                         : 0);
   if (zx_equal(op, "asarray_chkfinite")) {
     Value data = zx_get(out, "_data");
     for (int i = 0; i < zx_length(data); i++) {
