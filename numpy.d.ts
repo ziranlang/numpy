@@ -859,6 +859,16 @@ export declare const nditer: (
   itershape?: any,
   buffersize?: number
 ) => any;
+export declare const nested_iters: (
+  op: any,
+  axes: any,
+  flags?: any,
+  op_flags?: any,
+  op_dtypes?: any,
+  order?: string,
+  casting?: string,
+  buffersize?: number
+) => any;
 export declare const emath: any;
 export declare const exceptions: any;
 export declare const dot: (a: any, b: any, out?: any) => any;

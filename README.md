@@ -46,13 +46,26 @@ cases and adds 37 flat iterator observations across all seven Linux paths;
 NumPy scalar wrappers, general strided parents and the full conversion/error
 surface remain incomplete.
 
+`nested_iters` links the same stateful cursors and scalar views. Each group
+maps coordinates to absolute operand axes; advancing or resetting a parent
+repositions its descendants. The first parent yield and parent exhaustion
+preserve child state. A retained scalar view keeps its original element.
+The 696-case comparison retains all 661 earlier cases and adds 35 nested
+iterator cases across six ZX frontends and Python native. The focused Python
+fixture also compares 99 observations on Linux ZX and Chromium using one
+image, including three levels, writable storage, C/F/A/K traversal on tested
+row-major operands, broadcasts, empty groups, zero dimensions and errors.
+Complete flags, buffering, dtype conversion, output allocation, general strides,
+iterator shape introspection and conversion/error timing remain incomplete.
+
 Remaining gaps include complete `nditer` flags, buffering, general strided
 layouts, casting, dtype conversion, operand axes, iteration-shape overrides,
 remaining lifecycle methods and remaining flat iterator edge cases;
 complete complex arithmetic and scalar `.item()` behavior; random
-streams; string, masked and record arrays; subscript helper objects; nested
-iterators; and complete inspection, testing and typing namespaces. Allocation
-behavior beyond the measured partial-consumption inputs remains unverified.
+streams; string, masked and record arrays; subscript helper objects; remaining
+nested iterator options; and complete inspection, testing and typing namespaces.
+Allocation behavior beyond the measured partial-consumption inputs remains
+unverified.
 
 The SDK retains a pinned 605-name inventory at
 [NumPy coverage](https://ziran-lang.org/coverage/numpy), including unsupported

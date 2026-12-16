@@ -257,10 +257,19 @@ static Value np_cursor_view(Value cursor, Value operand, int offset, int writabl
 }
 
 static int np_cursor_flat(Value self, int index) {
+  Value axes = zx_get(self, "_iteration_axes"), shape = zx_get(self, "_shape");
+  if (zxv_is_array(axes)) {
+    int flat = 0;
+    for (int j = zx_length(axes) - 1; j >= 0; j--) {
+      int axis = zx_number(zx_get(axes, j)), width = np_dim(shape, axis);
+      flat += (index % width) * np_stride(shape, axis);
+      index /= width;
+    }
+    return flat;
+  }
   if (!zx_truth(zx_get(self, "_fortran"))) {
     return index;
   }
-  Value shape = zx_get(self, "_shape");
   int flat = 0;
   for (int d = 0; d < zx_length(shape); d++) {
     int width = np_dim(shape, d);
@@ -270,13 +279,55 @@ static int np_cursor_flat(Value self, int index) {
   return flat;
 }
 
+/* Nested iteration maps each group's coordinates onto absolute operand axes.
+ * Bases are per operand: broadcasting gives some operands a zero stride. */
+static Value np_cursor_offsets(Value self, int index) {
+  Value operands = zx_get(self, "_operands"), offsets = zx_array(),
+        shape = zx_get(self, "_shape"), axes = zx_get(self, "_nested_axes"),
+        bases = zx_get(self, "_nested_bases");
+  int nested = zxv_is_array(axes);
+  if (!zx_number(zx_get(self, "_count"))) {
+    return bases;
+  }
+  int flat = np_cursor_flat(self, index);
+  Value coords = nested ? np_positions(shape, flat) : zx_null();
+  for (int j = 0; j < zx_length(operands); j++) {
+    Value dims = np_dims(zx_get(operands, j));
+    int offset =
+        nested ? zx_number(zx_get(bases, j)) : np_broadcast_offset(dims, shape, flat);
+    for (int d = 0; nested && d < zx_length(axes); d++) {
+      int axis = zx_number(zx_get(axes, d));
+      if (np_dim(dims, axis) != 1) {
+        offset += np_dim(coords, d) * np_stride(dims, axis);
+      }
+    }
+    zx_set(offsets, j, offset);
+  }
+  return offsets;
+}
+
+/* Advancing a parent repositions every descendant without consuming a value.
+ * Previously yielded scalar views keep their original storage location. */
+static void np_nested_reset_children(Value parent) {
+  Value child = zx_get(parent, "_nested_child");
+  while (!py_absent(child)) {
+    zx_set(child, "_nested_bases",
+           np_cursor_offsets(parent, zx_number(zx_get(parent, "_current"))));
+    zx_set(child, "_index", 0);
+    zx_set(child, "_current", 0);
+    zx_set(child, "_finished", zx_bool(!zx_number(zx_get(child, "_count"))));
+    parent = child;
+    child = zx_get(parent, "_nested_child");
+  }
+}
+
 static Value np_cursor_values(Value self, int index) {
   Value operands = zx_get(self, "_operands"), values = zx_array(),
-        shape = zx_get(self, "_shape"), writable = zx_get(self, "_writable");
-  int n = zx_length(operands), flat = np_cursor_flat(self, index);
+        writable = zx_get(self, "_writable"), offsets = np_cursor_offsets(self, index);
+  int n = zx_length(operands);
   for (int j = 0; j < n; j++) {
     Value operand = zx_get(operands, j);
-    int offset = np_broadcast_offset(np_dims(operand), shape, flat);
+    int offset = zx_number(zx_get(offsets, j));
     zx_set(values, j,
            np_cursor_view(self, operand, offset, zx_truth(zx_get(writable, j))));
   }
@@ -318,6 +369,11 @@ static Value np_cursor_next(Value self, Value args) {
     result = py_tuple_from_array(
         zx_list(np_coords(shape, (size_t)i), zx_get(zx_get(self, "_data"), i)));
   } else {
+    int changed = i != zx_number(zx_get(self, "_current"));
+    zx_set(self, "_current", i);
+    if (changed) {
+      np_nested_reset_children(self);
+    }
     result = np_cursor_values(self, i);
   }
   zx_set(self, "_current", i);
@@ -631,6 +687,7 @@ static Value np_nditer_method(Value context, Value args) {
     zx_set(self, "_index", 0);
     zx_set(self, "_current", 0);
     zx_set(self, "_finished", zx_bool(!zx_number(zx_get(self, "_count"))));
+    np_nested_reset_children(self);
     return zx_null();
   }
   int current = zx_number(zx_get(self, "_current")) + 1;
@@ -639,6 +696,9 @@ static Value np_nditer_method(Value context, Value args) {
   zx_set(self, "_current", current);
   zx_set(self, "_index", current);
   zx_set(self, "_finished", zx_bool(finished));
+  if (!finished) {
+    np_nested_reset_children(self);
+  }
   return zx_bool(!finished);
 }
 
@@ -697,8 +757,13 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
   return out;
 }
 
+static Value np_nditer_shape_text(Value shape) {
+  return zx_join("(", zx_method(shape, "join", ","), zx_length(shape) == 1 ? "," : "",
+                 ")");
+}
+
 static zx_value np_nditer(zx_value mode, zx_value args) {
-  (void)mode;
+  int nested = zxv_is_array(mode);
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   Value input = py_require_arg(args, n, 0, kw, "op");
@@ -750,7 +815,8 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
     py_throw("ValueError", "Must provide at least one operand");
   }
   Value operands = zx_array(), shape = zx_array(), writable = zx_array(),
-        no_broadcast = zx_array();
+        no_broadcast = zx_array(), operand_shapes = zx_array(), bases = zx_array();
+  int all_fortran = 1;
   Value opflags = py_arg(args, n, 2, kw, "op_flags", zx_null());
   for (int i = 0; i < zx_length(raw); i++) {
     Value operand = np_typed_array(zx_get(raw, i), zx_null(), 0);
@@ -792,12 +858,50 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
     zx_set(writable, i, zx_bool(write));
     zx_set(no_broadcast, i, zx_bool(no_bcast));
     zx_set(operands, i, operand);
-    shape = np_broadcast_shape(shape, np_dims(operand));
+    Value dims = np_dims(operand), projected = dims;
+    if (zx_length(dims) > 1 && !zx_truth(zx_get(operand, "_fortran"))) {
+      all_fortran = 0;
+    }
+    if (nested) {
+      projected = zx_array();
+      for (int j = 0; j < zx_length(mode); j++) {
+        int axis = zx_number(zx_get(mode, j));
+        if (axis >= zx_length(dims)) {
+          char message[160];
+          snprintf(message, sizeof(message),
+                   "Iterator input op_axes[%d][%d] (==%d) is not a valid axis of "
+                   "op[%d], which has %d dimensions ",
+                   i, j, axis, i, (int)zx_length(dims));
+          py_throw("ValueError", message);
+        }
+        zx_set(projected, j, zx_get(dims, axis));
+      }
+      zx_set(bases, i, 0);
+    }
+    zx_set(operand_shapes, i, projected);
+    if (!nested) {
+      shape = np_broadcast_shape(shape, projected);
+    }
+  }
+  for (int i = 0; nested && i < zx_length(operands); i++) {
+    Value projected = zx_get(operand_shapes, i);
+    for (int j = 0; j < zx_length(shape); j++) {
+      int left = np_dim(shape, j), right = np_dim(projected, j);
+      if (left != right && left != 1 && right != 1) {
+        Value message = zx("operands could not be broadcast together with remapped "
+                           "shapes [original->remapped]: ");
+        for (int k = 0; k < zx_length(operands); k++) {
+          message = zx_join(message, np_nditer_shape_text(np_dims(zx_get(operands, k))),
+                            "->", np_nditer_shape_text(zx_get(operand_shapes, k)), " ");
+        }
+        py_throw_val("ValueError", message);
+      }
+    }
+    shape = np_broadcast_shape(shape, projected);
   }
   int count = (int)np_shape_size(shape);
   for (int i = 0; i < zx_length(operands); i++) {
-    Value operand = zx_get(operands, i);
-    int broadcasts = !zx_equal(zx_method(np_dims(operand), "join", ","),
+    int broadcasts = !zx_equal(zx_method(zx_get(operand_shapes, i), "join", ","),
                                zx_method(shape, "join", ","));
     if (broadcasts && zx_truth(zx_get(no_broadcast, i))) {
       py_throw("ValueError",
@@ -823,6 +927,37 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
   zx_set(out, "operands", py_tuple_from_array(operands));
   zx_set(out, "has_multi_index", zx_bool(multi));
   zx_set(out, "has_index", zx_bool(cindex || findex));
+  if (nested) {
+    zx_set(out, "_nested_axes", mode);
+    zx_set(out, "_nested_bases", bases);
+    Value axes = zx_array();
+    int fortran = zx_equal(order, "F") || (zx_equal(order, "A") && all_fortran);
+    for (int j = 0; j < zx_length(mode); j++) {
+      zx_set(axes, j, fortran ? zx_length(mode) - 1 - j : j);
+    }
+    if (zx_equal(order, "K")) {
+      /* Contiguous storage follows physical operand axis order. The logical
+       * group shape remains in the supplied order for multi_index/index. */
+      for (int j = 1; j < zx_length(axes); j++) {
+        int at = j;
+        while (at > 0) {
+          int left = zx_number(zx_get(axes, at - 1)),
+              right = zx_number(zx_get(axes, at));
+          int reversed = np_dim(mode, left) > np_dim(mode, right);
+          if (all_fortran) {
+            reversed = np_dim(mode, left) < np_dim(mode, right);
+          }
+          if (!reversed) {
+            break;
+          }
+          zx_set(axes, at - 1, right);
+          zx_set(axes, at, left);
+          at--;
+        }
+      }
+    }
+    zx_set(out, "_iteration_axes", axes);
+  }
   const char *properties[] = {"finished", "value", "iterindex", "index", "multi_index"};
   for (int j = 0; j < 5; j++) {
     Value key = zx(properties[j]);
@@ -835,6 +970,79 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
     zx_set(out, key, zxv_bind(np_nditer_method, zx_list(out, key)));
   }
   return out;
+}
+
+static Value np_nested_iters(Value context, Value args) {
+  (void)context;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value input = py_require_arg(args, n, 0, kw, "op"),
+        axes = py_arg(args, n, 1, kw, "axes", zxv_undefined());
+  /* Lua nil crosses as undefined. Preserve the supplied argument slot before
+   * the shared optional-argument parser trims trailing undefined values. */
+  if (zx_equal(axes, zxv_undefined()) && zx_length(args) >= 2 && py_absent(kw)) {
+    axes = zx_null();
+  }
+  if (zx_equal(axes, zxv_undefined())) {
+    py_throw("TypeError", "axes");
+  }
+  if (!zxv_is_array(axes)) {
+    py_throw("ValueError", "axes must be a tuple of axis arrays");
+  }
+  if (zx_length(axes) < 2) {
+    py_throw("ValueError", "axes must have at least 2 entries for nested iteration");
+  }
+  Value groups = zx_array(), seen = zx_array();
+  int total = 0;
+  for (int i = 0; i < zx_length(axes); i++) {
+    Value source = zx_get(axes, i), group = zx_array();
+    if (!zxv_is_array(source)) {
+      py_throw("ValueError", "Each item in axes must be a an integer tuple");
+    }
+    total += zx_length(source);
+    if (total > 64) {
+      py_throw("ValueError", "Too many axes given");
+    }
+    for (int j = 0; j < zx_length(source); j++) {
+      Value axis = zx_get(source, j);
+      if (zx_equal(zxv_typeof(axis), "boolean")) {
+        axis = zx(zx_truth(axis) ? 1 : 0);
+      } else if (!py_absent(axis) && (zx_equal(zxv_typeof(axis), "object") ||
+                                      zx_equal(zxv_typeof(axis), "function"))) {
+        Value conversion = zx_get(axis, "__index__");
+        if (zx_equal(zxv_typeof(conversion), "function")) {
+          axis = zxv_call0(conversion);
+        }
+      }
+      double number = zx_number(axis);
+      if (!zxv_is_number(axis) || !isfinite(number) || floor(number) != number ||
+          number < 0 || number >= 64) {
+        py_throw("ValueError", "An axis is out of bounds");
+      }
+      int value = (int)number;
+      if (zx_truth(zx_get(seen, value))) {
+        py_throw("ValueError", "An axis is used more than once");
+      }
+      zx_set(seen, value, zx_bool(1));
+      zx_set(group, j, value);
+    }
+    zx_set(groups, i, group);
+  }
+  Value iterator_args = zx_list(input, py_arg(args, n, 2, kw, "flags", zx_null()),
+                                py_arg(args, n, 3, kw, "op_flags", zx_null()),
+                                py_arg(args, n, 4, kw, "op_dtypes", zx_null()),
+                                py_arg(args, n, 5, kw, "order", zx("K")),
+                                py_arg(args, n, 6, kw, "casting", zx("safe")));
+  Value out = zx_array();
+  for (int i = 0; i < zx_length(groups); i++) {
+    Value iterator = np_nditer(zx_get(groups, i), iterator_args);
+    zx_set(out, i, iterator);
+    if (i) {
+      zx_set(zx_get(out, i - 1), "_nested_child", iterator);
+    }
+  }
+  np_nested_reset_children(zx_get(out, 0));
+  return py_tuple_from_array(out);
 }
 
 /* np.emath: real results for nonnegative inputs, complex branch cuts for
