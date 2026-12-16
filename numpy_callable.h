@@ -231,47 +231,94 @@ static Value np_cursor_self(Value self, Value args) {
 /* A single-element property-backed storage view, as used for mapped arrays.
  * The bound owner keeps the source alive and reads its current value. */
 static Value np_cursor_element(Value owner, Value args) {
-  (void)args;
-  return zx_get(zx_get(zx_get(owner, 0), "_data"), zx_get(owner, 1));
+  Value operand = zx_get(owner, 0), data = zx_get(operand, "_data"),
+        offset = zx_get(owner, 1);
+  if (zx_length(args)) {
+    np_writeable(operand);
+    zx_set(data, offset, np_cast_one(np_dtype_name(operand), zx_get(args, 0)));
+  }
+  return zx_get(data, offset);
 }
 
-static Value np_cursor_view(Value cursor, Value operand, int offset) {
+static Value np_cursor_view(Value cursor, Value operand, int offset, int writable) {
   Value data = zx_props("length", 1);
-  zxv_define_property(
-      data, zx("0"),
-      zx_props("get", zxv_bind(np_cursor_element, zx_list(operand, offset))));
+  Value access = zxv_bind(np_cursor_element, zx_list(operand, offset));
+  Value property = zx_props("get", access);
+  if (writable) {
+    zx_set(property, "set", access);
+  }
+  zxv_define_property(data, zx("0"), property);
   Value view = np_make(data, py_tuple_from_array(zx_array()), np_dtype_name(operand));
   zx_set(view, "base", cursor);
-  zx_set(view, "_readonly", zx_bool(1));
-  zx_set(zx_get(view, "flags"), "writeable", zx_bool(0));
+  zx_set(view, "_readonly", zx_bool(!writable));
+  zx_set(zx_get(view, "flags"), "writeable", zx_bool(writable));
   zx_set(zx_get(view, "flags"), "owndata", zx_bool(0));
   return view;
 }
 
+static int np_cursor_flat(Value self, int index) {
+  if (!zx_truth(zx_get(self, "_fortran"))) {
+    return index;
+  }
+  Value shape = zx_get(self, "_shape");
+  int flat = 0;
+  for (int d = 0; d < zx_length(shape); d++) {
+    int width = np_dim(shape, d);
+    flat += (index % width) * np_stride(shape, d);
+    index /= width;
+  }
+  return flat;
+}
+
+static Value np_cursor_values(Value self, int index) {
+  Value operands = zx_get(self, "_operands"), values = zx_array(),
+        shape = zx_get(self, "_shape"), writable = zx_get(self, "_writable");
+  int n = zx_length(operands), flat = np_cursor_flat(self, index);
+  for (int j = 0; j < n; j++) {
+    Value operand = zx_get(operands, j);
+    int offset = np_broadcast_offset(np_dims(operand), shape, flat);
+    zx_set(values, j,
+           np_cursor_view(self, operand, offset, zx_truth(zx_get(writable, j))));
+  }
+  return n == 1 ? zx_get(values, 0) : py_tuple_from_array(values);
+}
+
 static Value np_cursor_next(Value self, Value args) {
   (void)args;
+  int mode = zx_number(zx_get(self, "_mode"));
+  if (mode == 0) {
+    if (zx_truth(zx_get(self, "_finished"))) {
+      return zx_props("done", zx_bool(1));
+    }
+    Value coords = zx_get(self, "_coords"), shape = zx_get(self, "_shape");
+    Value result = py_tuple_from_array(py_to_array(coords));
+    int carry = 1;
+    for (int d = zx_length(shape) - 1; d >= 0; d--) {
+      double next = zx_number(zx_get(coords, d)) + 1;
+      if (next < zx_number(zx_get(shape, d))) {
+        zx_set(coords, d, next);
+        carry = 0;
+        break;
+      }
+      zx_set(coords, d, 0);
+    }
+    zx_set(self, "_finished", zx_bool(carry));
+    return zx_props("done", zx_bool(0), "value", result);
+  }
   int i = zx_number(zx_get(self, "_index"));
   int count = zx_number(zx_get(self, "_count"));
-  if (i >= count) {
+  if (i >= count || zx_truth(zx_get(self, "_finished"))) {
+    zx_set(self, "_finished", zx_bool(1));
     return zx_props("done", zx_bool(1));
   }
   Value shape = zx_get(self, "_shape"), result;
-  int mode = zx_number(zx_get(self, "_mode"));
-  if (mode == 0) {
-    result = np_coords(shape, (size_t)i);
-  } else if (mode == 1) {
+  if (mode == 1) {
     result = py_tuple_from_array(
         zx_list(np_coords(shape, (size_t)i), zx_get(zx_get(self, "_data"), i)));
   } else {
-    Value operands = zx_get(self, "_operands"), values = zx_array();
-    int n = zx_length(operands);
-    for (int j = 0; j < n; j++) {
-      Value operand = zx_get(operands, j);
-      int offset = np_broadcast_offset(np_dims(operand), shape, i);
-      zx_set(values, j, np_cursor_view(self, operand, offset));
-    }
-    result = n == 1 ? zx_get(values, 0) : py_tuple_from_array(values);
+    result = np_cursor_values(self, i);
   }
+  zx_set(self, "_current", i);
   zx_set(self, "_index", i + 1);
   return zx_props("done", zx_bool(0), "value", result);
 }
@@ -281,6 +328,77 @@ static Value np_cursor(int mode, Value shape, int count) {
   zx_set(self, "next", zxv_bind(np_cursor_next, self));
   zx_set(self, "__iter__", zxv_bind(np_cursor_self, self));
   return self;
+}
+
+static Value np_nditer_property(Value context, Value args) {
+  (void)args;
+  Value self = zx_get(context, 0), key = zx_get(context, 1);
+  if (zx_truth(zx_get(self, "_closed"))) {
+    py_throw("ValueError", "Iterator is invalid");
+  }
+  if (zx_equal(key, "finished")) {
+    return zx_get(self, "_finished");
+  }
+  if (zx_truth(zx_get(self, "_finished"))) {
+    py_throw("ValueError", "Iterator is past the end");
+  }
+  int current = zx_number(zx_get(self, "_current"));
+  if (zx_equal(key, "value")) {
+    return np_cursor_values(self, current);
+  }
+  if (zx_equal(key, "iterindex")) {
+    return zx(current);
+  }
+  int flat = np_cursor_flat(self, current);
+  Value shape = zx_get(self, "_shape");
+  if (zx_equal(key, "multi_index")) {
+    if (!zx_truth(zx_get(self, "has_multi_index"))) {
+      py_throw("ValueError", "Iterator is not tracking a multi-index");
+    }
+    return np_coords(shape, (size_t)flat);
+  }
+  if (!zx_truth(zx_get(self, "has_index"))) {
+    py_throw("ValueError", "Iterator does not have an index");
+  }
+  if (zx_truth(zx_get(self, "_f_index"))) {
+    Value coords = np_positions(shape, flat);
+    int index = 0, stride = 1;
+    for (int d = 0; d < zx_length(shape); d++) {
+      index += np_dim(coords, d) * stride;
+      stride *= np_dim(shape, d);
+    }
+    return zx(index);
+  }
+  return zx(flat);
+}
+
+static Value np_nditer_method(Value context, Value args) {
+  (void)args;
+  Value self = zx_get(context, 0), key = zx_get(context, 1);
+  if (zx_equal(key, "close") || zx_equal(key, "__exit__")) {
+    zx_set(self, "_closed", zx_bool(1));
+    zx_set(self, "_finished", zx_bool(1));
+    return zx_null();
+  }
+  if (zx_truth(zx_get(self, "_closed"))) {
+    py_throw("ValueError", "Iterator is invalid");
+  }
+  if (zx_equal(key, "__enter__")) {
+    return self;
+  }
+  if (zx_equal(key, "reset")) {
+    zx_set(self, "_index", 0);
+    zx_set(self, "_current", 0);
+    zx_set(self, "_finished", zx_bool(!zx_number(zx_get(self, "_count"))));
+    return zx_null();
+  }
+  int current = zx_number(zx_get(self, "_current")) + 1;
+  int finished = zx_truth(zx_get(self, "_finished")) ||
+                 current >= zx_number(zx_get(self, "_count"));
+  zx_set(self, "_current", current);
+  zx_set(self, "_index", current);
+  zx_set(self, "_finished", zx_bool(finished));
+  return zx_bool(!finished);
 }
 
 static zx_value np_ndenumerate(zx_value mode, zx_value args) {
@@ -302,7 +420,8 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
   (void)kw;
   size_t n = py_split_args(args, &kw);
   zx_value dims;
-  if (n == 1 && zxv_is_array(zxv_get(args, zxv_number(0)))) {
+  if (n == 1 && zxv_is_array(zxv_get(args, zxv_number(0))) &&
+      zx_truth(zx_get(zx_get(args, 0), "$tuple"))) {
     dims = py_to_array(zxv_get(args, zxv_number(0)));
   } else {
     dims = zxv_array();
@@ -311,17 +430,30 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
     }
   }
   zx_value shape = py_tuple_from_array(dims);
+  Value coords = zx_array();
+  int empty = 0;
   for (size_t i = 0; i < (size_t)zxv_length(shape); i++) {
     Value dim = zx_get(shape, (int)i);
-    if (!zxv_is_number(dim) || floor(zx_number(dim)) != zx_number(dim)) {
+    if (zxv_is_array(dim)) {
+      py_throw("TypeError", "'list' object cannot be interpreted as an integer");
+    }
+    if (zxv_is_number(dim) &&
+        (!isfinite(zx_number(dim)) || floor(zx_number(dim)) != zx_number(dim))) {
+      py_throw("TypeError", "'float' object cannot be interpreted as an integer");
+    }
+    if (!zxv_is_number(dim)) {
       py_throw("TypeError", "an integer is required");
     }
     if (zx_number(dim) < 0) {
       py_throw("ValueError", "negative dimensions are not allowed");
     }
+    empty |= zx_number(dim) == 0;
+    zx_set(coords, (int)i, 0);
   }
-  size_t count = np_shape_size(shape);
-  return np_cursor(0, shape, (int)count);
+  Value out = np_cursor(0, shape, 0);
+  zx_set(out, "_coords", coords);
+  zx_set(out, "_finished", zx_bool(empty));
+  return out;
 }
 
 static zx_value np_nditer(zx_value mode, zx_value args) {
@@ -329,22 +461,138 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
   Value input = py_require_arg(args, n, 0, kw, "op");
+  Value global = py_arg(args, n, 1, kw, "flags", zx_null());
+  int zerosize = 0, refs = 0, multi = 0, cindex = 0, findex = 0, reduce = 0;
+  if (!py_absent(global)) {
+    if (!zxv_is_array(global)) {
+      py_throw("ValueError",
+               "Iterator global flags must be a list or tuple of strings");
+    }
+    for (int j = 0; j < zx_length(global); j++) {
+      Value flag = zx_get(global, j);
+      if (zx_equal(flag, "zerosize_ok")) {
+        zerosize = 1;
+      } else if (zx_equal(flag, "refs_ok")) {
+        refs = 1;
+      } else if (zx_equal(flag, "multi_index")) {
+        multi = 1;
+      } else if (zx_equal(flag, "c_index")) {
+        cindex = 1;
+      } else if (zx_equal(flag, "f_index")) {
+        findex = 1;
+      } else if (zx_equal(flag, "reduce_ok")) {
+        reduce = 1;
+      } else {
+        py_throw_val("ValueError",
+                     zxv_concat(zxv_concat(zx("Unexpected iterator global flag \""),
+                                           zx_text(flag)),
+                                zx("\"")));
+      }
+    }
+  }
+  if (cindex && findex) {
+    py_throw("ValueError",
+             "Iterator flags C_INDEX and F_INDEX cannot both be specified");
+  }
+  Value order = py_arg(args, n, 4, kw, "order", zx("K"));
+  order = py_absent(order) ? zx("K") : zx_method(order, "toUpperCase");
+  if (!zx_equal(order, "C") && !zx_equal(order, "F") && !zx_equal(order, "A") &&
+      !zx_equal(order, "K")) {
+    py_throw_val(
+        "ValueError",
+        zxv_concat(
+            zxv_concat(zx("order must be one of 'C', 'F', 'A', or 'K' (got '"), order),
+            zx("')")));
+  }
   Value raw = zxv_is_array(input) ? input : zx_list(input);
   if (!zx_length(raw)) {
     py_throw("ValueError", "Must provide at least one operand");
   }
-  Value operands = zx_array(), shape = zx_array();
+  Value operands = zx_array(), shape = zx_array(), writable = zx_array(),
+        no_broadcast = zx_array();
+  Value opflags = py_arg(args, n, 2, kw, "op_flags", zx_null());
   for (int i = 0; i < zx_length(raw); i++) {
     Value operand = np_typed_array(zx_get(raw, i), zx_null(), 0);
+    if (np_kind(np_dtype_name(operand)) == 'O' && !refs) {
+      py_throw("TypeError", "Iterator operand or requested dtype holds references, but "
+                            "the NPY_ITER_REFS_OK flag was not enabled");
+    }
+    int write = 0, access = 0, no_bcast = 0;
+    if (!py_absent(opflags)) {
+      if (!zxv_is_array(opflags)) {
+        py_throw("ValueError",
+                 "op_flags must be a tuple or array of per-op flag-tuples");
+      }
+      Value flags = zxv_is_array(zx_get(opflags, 0)) ? zx_get(opflags, i) : opflags;
+      for (int j = 0; j < zx_length(flags); j++) {
+        Value flag = zx_get(flags, j);
+        if (zx_equal(flag, "readonly")) {
+          access++;
+        } else if (zx_equal(flag, "readwrite") || zx_equal(flag, "writeonly")) {
+          access++;
+          write = 1;
+        } else if (zx_equal(flag, "no_broadcast")) {
+          no_bcast = 1;
+        } else {
+          py_throw_val("ValueError",
+                       zxv_concat(zxv_concat(zx("Unexpected per-op iterator flag \""),
+                                             zx_text(flag)),
+                                  zx("\"")));
+        }
+      }
+      if (access != 1) {
+        py_throw("ValueError", "Only one of the iterator flags READWRITE, READONLY, "
+                               "and WRITEONLY may be specified for an operand");
+      }
+    }
+    if (write) {
+      np_writeable(operand);
+    }
+    zx_set(writable, i, zx_bool(write));
+    zx_set(no_broadcast, i, zx_bool(no_bcast));
     zx_set(operands, i, operand);
     shape = np_broadcast_shape(shape, np_dims(operand));
   }
   int count = (int)np_shape_size(shape);
-  if (!count) {
+  for (int i = 0; i < zx_length(operands); i++) {
+    Value operand = zx_get(operands, i);
+    int broadcasts = !zx_equal(zx_method(np_dims(operand), "join", ","),
+                               zx_method(shape, "join", ","));
+    if (broadcasts && zx_truth(zx_get(no_broadcast, i))) {
+      py_throw("ValueError",
+               "non-broadcastable operand does not match the broadcast shape");
+    }
+    if (broadcasts && zx_truth(zx_get(writable, i)) && !reduce) {
+      py_throw("ValueError",
+               "output operand requires a reduction, but reduction is not enabled");
+    }
+  }
+  if (!count && !zerosize) {
     py_throw("ValueError", "Iteration of zero-sized operands is not enabled");
   }
   Value out = np_cursor(2, shape, count);
   zx_set(out, "_operands", operands);
+  zx_set(out, "_writable", writable);
+  zx_set(out, "_fortran", zx_bool(zx_equal(order, "F")));
+  zx_set(out, "_f_index", zx_bool(findex));
+  zx_set(out, "_current", 0);
+  zx_set(out, "_finished", zx_bool(!count));
+  zx_set(out, "itersize", count);
+  zx_set(out, "nop", zx_length(operands));
+  zx_set(out, "operands", py_tuple_from_array(operands));
+  zx_set(out, "has_multi_index", zx_bool(multi));
+  zx_set(out, "has_index", zx_bool(cindex || findex));
+  const char *properties[] = {"finished", "value", "iterindex", "index", "multi_index"};
+  for (int j = 0; j < 5; j++) {
+    Value key = zx(properties[j]);
+    zxv_define_property(
+        out, key, zx_props("get", zxv_bind(np_nditer_property, zx_list(out, key))));
+  }
+  const char *methods[] = {"reset", "close", "iternext", "__enter__", "__exit__"};
+  for (int j = 0; j < 5; j++) {
+    Value key = zx(methods[j]);
+    zx_set(out, key, zxv_bind(np_nditer_method, zx_list(out, key)));
+  }
   return out;
 }
 

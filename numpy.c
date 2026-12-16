@@ -1102,7 +1102,10 @@ static void zx_module_init(void) {
              "(array: any) => any");
   zxv_export("ndindex", zxv_bind(np_ndindex, zxv_undefined()),
              "(...shape: any[]) => any");
-  zxv_export("nditer", zxv_bind(np_nditer, zxv_undefined()), "(op: any) => any");
+  zxv_export(
+      "nditer", zxv_bind(np_nditer, zxv_undefined()),
+      "(op: any, flags?: any, op_flags?: any, op_dtypes?: any, order?: string, "
+      "casting?: string, op_axes?: any, itershape?: any, buffersize?: number) => any");
   zxv_export("emath", np_emath_namespace(), "any");
   zxv_export("exceptions", np_exceptions_namespace(), "any");
   NP_LINALG_EXPORTS();

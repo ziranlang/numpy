@@ -131,7 +131,10 @@ static Value np_numeric(Value op, Value args) {
     y = py_require_arg(args, argc, 1, kw, "dtype");
     Value requested = py_arg(args, argc, 2, kw, "count", zx(-1));
     double limit = zx_number(requested);
-    if (!zxv_is_number(requested) || !isfinite(limit) || floor(limit) != limit) {
+    if (zxv_is_number(requested) && (!isfinite(limit) || floor(limit) != limit)) {
+      py_throw("TypeError", "'float' object cannot be interpreted as an integer");
+    }
+    if (!zxv_is_number(requested)) {
       py_throw("TypeError", "an integer is required");
     }
     Value source = x;

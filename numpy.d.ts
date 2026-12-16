@@ -847,7 +847,17 @@ export declare const apply_along_axis: (func1d: any, axis: number, array: any) =
 export declare const apply_over_axes: (func: any, a: any, axes: any) => any;
 export declare const ndenumerate: (array: any) => any;
 export declare const ndindex: (...shape: any[]) => any;
-export declare const nditer: (op: any) => any;
+export declare const nditer: (
+  op: any,
+  flags?: any,
+  op_flags?: any,
+  op_dtypes?: any,
+  order?: string,
+  casting?: string,
+  op_axes?: any,
+  itershape?: any,
+  buffersize?: number
+) => any;
 export declare const emath: any;
 export declare const exceptions: any;
 export declare const dot: (a: any, b: any, out?: any) => any;

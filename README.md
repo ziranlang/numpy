@@ -31,10 +31,15 @@ multiple operands use the existing broadcast offsets. `fromiter` reads only
 its requested count, including from unbounded iterators. The 598-case local
 comparison includes partial consumption, identity, repeated exhaustion, empty
 and scalar shapes, parent writes and yielded dtype/shape on all six frontends
-and Python native. These checks do not establish all iterator options.
+and Python native. The subsequent 624-case comparison also checks writable
+views, C/F traversal of contiguous arrays, zero-size opt-in, tracked indexes,
+reset/close/context methods and errors. `ndindex` advances coordinates without
+forming a total-size product; partial reads from a virtual 10^18-position
+shape are included. These checks do not establish all iterator options.
 
-Remaining gaps include complete `nditer` flags, buffering, order, casting and
-lifecycle methods, large-shape indexing limits and flat iteration;
+Remaining gaps include complete `nditer` flags, buffering, general strided
+layouts, casting, dtype conversion, operand axes, iteration-shape overrides,
+remaining lifecycle methods and flat iteration;
 complete complex arithmetic and scalar `.item()` behavior; random
 streams; string, masked and record arrays; subscript helper objects; nested
 iterators; and complete inspection, testing and typing namespaces. The existing
