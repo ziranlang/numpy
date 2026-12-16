@@ -5,10 +5,10 @@
   "description": "NumPy arrays, numerical functions, file formats and linear algebra.",
   "dependencies": {
     "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
-    "ziran/math": "739b9837dbefa7031235d99fc18692e4fe9711d8",
-    "ziran/python": "d2ec822676f53fecb4f15746ccbb13672f17f7e8",
-    "ziran/python-compression": "301e3f1a595bcf153eac5154aae34271736a165f",
-    "ziran/python-re": "d301fe63fcba4710a1d18c1f2d581fd834bb1068",
+    "ziran/math": "ee91e0f4dd208b20dad8b264651d2873e937c5dc",
+    "ziran/python": "59068624fb7e2946194f0e9b7dd22063b7e947fa",
+    "ziran/python-compression": "4042e11df6501d3e63672bb117f135acd4672595",
+    "ziran/python-re": "c1a297486ab2dd4c1f346d1f06fab860a3ab5bc0",
     "ziran/statistics": "9cdc3c6ba0f04a47ce6e4b0f961fa51d3215be12",
     "ziran/time": "1857f28d2210ec5a9ae3301a88c0e726acdfa16f"
   },

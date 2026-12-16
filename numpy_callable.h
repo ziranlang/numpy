@@ -312,7 +312,9 @@ static Value np_cursor_next(Value self, Value args) {
     return zx_props("done", zx_bool(1));
   }
   Value shape = zx_get(self, "_shape"), result;
-  if (mode == 1) {
+  if (mode == 3) {
+    result = zx_get(zx_get(self, "_data"), i);
+  } else if (mode == 1) {
     result = py_tuple_from_array(
         zx_list(np_coords(shape, (size_t)i), zx_get(zx_get(self, "_data"), i)));
   } else {
@@ -327,6 +329,245 @@ static Value np_cursor(int mode, Value shape, int count) {
   Value self = zx_props("_mode", mode, "_shape", shape, "_index", 0, "_count", count);
   zx_set(self, "next", zxv_bind(np_cursor_next, self));
   zx_set(self, "__iter__", zxv_bind(np_cursor_self, self));
+  return self;
+}
+
+static Value np_flatiter_construct(Value context, Value args) {
+  (void)context;
+  (void)args;
+  py_throw("TypeError", "cannot create 'numpy.flatiter' instances");
+  return zx_null();
+}
+
+static Value np_flatiter_type(void) {
+  static Value type;
+  if (!zx_equal(zxv_typeof(type), "function")) {
+    type = zxv_bind(np_flatiter_construct, zx_null());
+    zx_set(type, "__name__", "flatiter");
+  }
+  return type;
+}
+
+static Value np_flat_state(Value context, Value args) {
+  (void)args;
+  Value self = zx_get(context, 0), key = zx_get(context, 1);
+  int index = zx_number(zx_get(self, "_index"));
+  if (zx_equal(key, "index")) {
+    return zx(index);
+  }
+  if (zx_equal(key, "__len__")) {
+    return zx_get(self, "_count");
+  }
+  Value shape = zx_get(self, "_shape"), coords = zx_array();
+  for (int d = 0; d < zx_length(shape); d++) {
+    int stride = np_stride(shape, d);
+    zx_set(coords, d, stride ? index / stride : 0);
+    if (stride) {
+      index %= stride;
+    }
+  }
+  return py_tuple_from_array(coords);
+}
+
+static int np_flat_index(Value index, int count) {
+  Value conversion = zx_get(index, "__index__");
+  if (zx_equal(zxv_typeof(conversion), "function")) {
+    index = zxv_call0(conversion);
+  }
+  double number = zx_number(index);
+  if (!zxv_is_number(index) || !isfinite(number) || floor(number) != number) {
+    py_throw("IndexError", "unsupported iterator index");
+  }
+  if (number < -count || number >= count) {
+    py_throw_val("IndexError",
+                 zxv_concat(zxv_concat(zxv_concat(zx("index "), zx_text(index)),
+                                       zx(" is out of bounds for axis 0 with size ")),
+                            zx_text(zx(count))));
+  }
+  return (int)(number < 0 ? number + count : number);
+}
+
+static Value np_flat_slice(Value context, Value args) {
+  Value self = zx_get(context, 0), op = zx_get(context, 1),
+        parent = zx_get(self, "base"), data = zx_get(self, "_data");
+  int count = zx_number(zx_get(self, "_count")), write = !zx_equal(op, "__getslice__");
+  if (write && zx_truth(zx_get(parent, "_readonly"))) {
+    py_throw("ValueError", "underlying array is read-only");
+  }
+  Value dtype = np_dtype_name(parent);
+  if (!write) {
+    zx_set(self, "_index", 0);
+    zx_set(self, "_finished", zx_bool(0));
+    return np_getslice(np_make(data, py_tuple_from_array(zx_list(count)), dtype), args);
+  }
+  /* The generic Python __setslice__ protocol supplies normalized bounds.
+   * Preserve its reverse -1 sentinel instead of treating it as the last item. */
+  Value bounds = py_to_array(args);
+  double step = zx_number(zx_get(bounds, 2));
+  if (step < 0 && zx_equal(op, "__setslice__")) {
+    for (int j = 0; j < 2; j++) {
+      if (zx_number(zx_get(bounds, j)) == -1) {
+        zx_set(bounds, j, -count - 1);
+      }
+    }
+  }
+  ZxRange plan = py_slice_plan(bounds, count);
+  Value values = np_flat(zx_get(args, 3));
+  int n = zx_length(values);
+  for (long long j = 0; n && j < plan.count; j++) {
+    zx_set(data, (int)(plan.first + j * plan.step),
+           np_cast_one(dtype, zx_get(values, (int)(j % n))));
+  }
+  if (n) {
+    zx_set(self, "_index", 0);
+    zx_set(self, "_finished", zx_bool(0));
+  }
+  return zx_null();
+}
+
+static Value np_flat_access(Value context, Value args) {
+  Value self = zx_get(context, 0), op = zx_get(context, 1),
+        parent = zx_get(self, "base"), data = zx_get(self, "_data"),
+        dtype = np_dtype_name(parent);
+  int count = zx_number(zx_get(self, "_count"));
+  if (zx_equal(op, "copy")) {
+    return np_flatten_m(parent, args);
+  }
+  if (zx_equal(op, "__array__")) {
+    Value view = np_make(data, py_tuple_from_array(zx_list(count)), dtype);
+    zx_set(view, "base", parent);
+    zx_set(view, "_readonly", zx_get(parent, "_readonly"));
+    zx_set(zx_get(view, "flags"), "writeable",
+           zx_bool(!zx_truth(zx_get(parent, "_readonly"))));
+    zx_set(zx_get(view, "flags"), "owndata", zx_bool(0));
+    return view;
+  }
+  Value key = zx_get(args, 0);
+  int write = zx_equal(op, "__setitem__");
+  if (write && zx_truth(zx_get(parent, "_readonly"))) {
+    py_throw("ValueError", "underlying array is read-only");
+  }
+  if (zxv_is_array(key) && zx_truth(zx_get(key, "$tuple"))) {
+    if (!zx_length(key) && !write) {
+      return parent;
+    }
+    if (zx_length(key) != 1) {
+      py_throw("IndexError", "unsupported iterator index");
+    }
+    key = zx_get(key, 0);
+  }
+  if (zx_equal(zxv_typeof(zx_get(key, "indices")), "function")) {
+    Value bounds =
+        zx_list(zx_get(key, "start"), zx_get(key, "stop"), zx_get(key, "step"));
+    if (write) {
+      zx_set(bounds, 3, zx_get(args, 1));
+    }
+    return np_flat_slice(zx_list(self, write ? "setraw" : "__getslice__"), bounds);
+  }
+  if (!write) {
+    zx_set(self, "_index", 0);
+    zx_set(self, "_finished", zx_bool(0));
+  }
+  if (zx_equal(zxv_typeof(key), "boolean")) {
+    if (zx_truth(key)) {
+      int at = write ? zx_number(zx_get(self, "_index")) : 0;
+      if (write) {
+        zx_set(data, at, np_cast_one(dtype, zx_get(args, 1)));
+        return zx_null();
+      }
+      return zx_get(data, at);
+    }
+    return write ? zx_null()
+                 : np_make(zx_array(), py_tuple_from_array(zx_list(0)), dtype);
+  }
+  if (zxv_is_array(key) || np_is_array(key)) {
+    int mask = np_is_array(key) && np_kind(np_dtype_name(key)) == 'b';
+    int kind = np_is_array(key) ? np_kind(np_dtype_name(key)) : 'i';
+    if (kind != 'i' && kind != 'u' && kind != 'b') {
+      py_throw("IndexError", "unsupported iterator index");
+    }
+    Value shape, indices = np_from_nested(key, &shape), out = zx_array(),
+                 values = write ? np_flat(zx_get(args, 1)) : zx_array();
+    int n = zx_length(indices), used = 0, nv = zx_length(values);
+    if (mask && zx_length(shape) != 1) {
+      py_throw("ValueError", "boolean index array should have 1 dimension");
+    }
+    if (mask && n > count) {
+      py_throw("ValueError", write ? "boolean index array has too many values"
+                                   : "too many boolean indices");
+    }
+    for (int j = 0; j < n; j++) {
+      if (mask && !zx_truth(zx_get(indices, j))) {
+        continue;
+      }
+      Value index = zx_get(indices, j);
+      if (zxv_is_array(key)) {
+        index = np_cast_one(zx("int64"), index);
+      }
+      int at = mask ? j : np_flat_index(index, count);
+      if (write) {
+        if (nv) {
+          zx_set(data, at, np_cast_one(dtype, zx_get(values, used % nv)));
+          zx_set(self, "_index", at);
+          zx_set(self, "_finished", zx_bool(0));
+        }
+      } else {
+        zx_set(out, used, zx_get(data, at));
+      }
+      used++;
+    }
+    return write
+               ? zx_null()
+               : np_make(out, mask ? py_tuple_from_array(zx_list(used)) : shape, dtype);
+  }
+  int at = np_flat_index(key, count);
+  if (!write) {
+    return zx_get(data, at);
+  }
+  Value value = zx_get(args, 1);
+  if (zxv_is_array(value) || (np_is_array(value) && zx_length(np_dims(value)))) {
+    zx_set(self, "_index", 0);
+    zx_set(self, "_finished", zx_bool(0));
+    py_throw("ValueError", "Error setting single item of array.");
+  }
+  if (np_is_array(value)) {
+    value = zx_get(zx_get(value, "_data"), 0);
+  }
+  zx_set(data, at, np_cast_one(dtype, value));
+  zx_set(self, "_index", 0);
+  zx_set(self, "_finished", zx_bool(0));
+  return zx_null();
+}
+
+static Value np_flat_property(Value parent, Value args) {
+  Value data = zx_get(parent, "_data");
+  if (zx_length(args)) {
+    if (zx_truth(zx_get(parent, "_readonly"))) {
+      py_throw("ValueError", "array is read-only");
+    }
+    Value values = np_flat(zx_get(args, 0)), dtype = np_dtype_name(parent);
+    int count = zx_length(values);
+    for (int j = 0; count && j < zx_length(data); j++) {
+      zx_set(data, j, np_cast_one(dtype, zx_get(values, j % count)));
+    }
+    return zx_null();
+  }
+  Value self = np_cursor(3, np_dims(parent), zx_length(data));
+  zx_set(self, "_data", data);
+  zx_set(self, "base", parent);
+  zx_set(self, "$type", np_flatiter_type());
+  const char *const properties[] = {"index", "coords"};
+  for (int j = 0; j < 2; j++) {
+    Value getter = zxv_bind(np_flat_state, zx_list(self, zx(properties[j])));
+    zxv_define_property(self, zx(properties[j]), zx_props("get", getter));
+  }
+  zx_set(self, "__len__", zxv_bind(np_flat_state, zx_list(self, "__len__")));
+  const char *const methods[] = {"__getitem__", "__setitem__", "copy", "__array__"};
+  for (int j = 0; j < 4; j++) {
+    zx_set(self, methods[j], zxv_bind(np_flat_access, zx_list(self, zx(methods[j]))));
+  }
+  zx_set(self, "__getslice__", zxv_bind(np_flat_slice, zx_list(self, "__getslice__")));
+  zx_set(self, "__setslice__", zxv_bind(np_flat_slice, zx_list(self, "__setslice__")));
   return self;
 }
 

@@ -312,10 +312,12 @@ static Value np_promote(Value a, Value b) {
 static Value np_type_query(Value op, Value args) {
   Value x = zx_get(args, 0), y = zx_get(args, 1);
   if (zx_equal(op, "isscalar")) {
-    return zx_bool(!np_is_array(x) && !zxv_is_array(x) && !py_absent(x));
+    return zx_bool(!np_is_array(x) && !zxv_is_array(x) && !py_absent(x) &&
+                   !zx_equal(zxv_typeof(zx_get(x, "__iter__")), "function"));
   }
   if (zx_equal(op, "iterable")) {
-    return zx_bool(zxv_is_array(x) || np_is_array(x) || zxv_is_string(x));
+    return zx_bool(zxv_is_array(x) || np_is_array(x) || zxv_is_string(x) ||
+                   zx_equal(zxv_typeof(zx_get(x, "__iter__")), "function"));
   }
   if (zx_equal(op, "mintypecode")) {
     Value types = py_to_array(x);
@@ -471,6 +473,12 @@ static const char *np_infer_dtype(Value data) {
 /* copy_mode: 0 = reuse when possible (copy None), 1 = never copy (False),
  * 2 = always copy (True / np.array default). */
 static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
+  if (!np_is_array(obj) && zx_equal(zxv_typeof(zx_get(obj, "__array__")), "function")) {
+    obj = zx_method(obj, "__array__", dtype);
+    if (!np_is_array(obj)) {
+      py_throw("ValueError", "object __array__ method not producing an array");
+    }
+  }
   int matches = np_is_array(obj) && (py_absent(dtype) || zx_equal(np_dtype_name(dtype),
                                                                   np_dtype_name(obj)));
   if (copy_mode == 0 && matches) {

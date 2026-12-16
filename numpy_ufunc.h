@@ -387,6 +387,9 @@ static Value np_dims(Value obj) {
 }
 
 static Value np_operand(Value x) {
+  if (!np_is_array(x) && zx_equal(zxv_typeof(zx_get(x, "__array__")), "function")) {
+    return np_typed_array(x, zx_null(), 0);
+  }
   return zxv_is_array(x) ? np_as_array(x) : x;
 }
 

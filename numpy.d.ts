@@ -846,6 +846,7 @@ export declare const fromfunction: (func: any, shape: any, dtype?: any) => any;
 export declare const apply_along_axis: (func1d: any, axis: number, array: any) => any;
 export declare const apply_over_axes: (func: any, a: any, axes: any) => any;
 export declare const ndenumerate: (array: any) => any;
+export declare const flatiter: (...args: any[]) => any;
 export declare const ndindex: (...shape: any[]) => any;
 export declare const nditer: (
   op: any,

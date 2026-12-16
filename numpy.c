@@ -5,6 +5,7 @@
 static Value np_dtype_name(Value v);
 static Value np_typed_array(Value obj, Value dtype, int copy_mode);
 static Value np_cast_one(Value name, Value x);
+static Value np_flat_property(Value parent, Value args);
 
 static zx_value np_array(zx_value ctx, zx_value args) {
   zx_value kw;
@@ -1100,6 +1101,7 @@ static void zx_module_init(void) {
              "(func: any, a: any, axes: any) => any");
   zxv_export("ndenumerate", zxv_bind(np_ndenumerate, zxv_undefined()),
              "(array: any) => any");
+  zxv_export("flatiter", np_flatiter_type(), "(...args: any[]) => any");
   zxv_export("ndindex", zxv_bind(np_ndindex, zxv_undefined()),
              "(...shape: any[]) => any");
   zxv_export(

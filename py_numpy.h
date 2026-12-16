@@ -2,6 +2,7 @@
 #define ZIRAN_PY_NUMPY_H
 
 #include "../python/py_common.h"
+#include "../python/py_slice.h"
 
 /* Shared C99 ndarray representation & operations for numpy and numpy.linalg. */
 
@@ -203,45 +204,15 @@ static zx_value np_setitem(zx_value self, zx_value args) {
 }
 
 static zx_value np_getslice(zx_value self, zx_value args) {
-  zx_value lo_v = zxv_get(args, zxv_number(0));
-  zx_value hi_v = zxv_get(args, zxv_number(1));
-  zx_value step_v = zxv_get(args, zxv_number(2));
   zx_value shape = zxv_get(self, zxv_string("shape"));
   zx_value data = zxv_get(self, zxv_string("_data"));
   long long n0 = (long long)zxv_as_number(zxv_get(shape, zxv_number(0)));
-  long long step = py_absent(step_v) ? 1 : (long long)zxv_as_number(step_v);
-  if (step == 0) {
-    py_throw("ValueError", "slice step cannot be zero");
-  }
-  long long lo =
-      py_absent(lo_v) ? (step > 0 ? 0 : n0 - 1) : (long long)zxv_as_number(lo_v);
-  long long hi =
-      py_absent(hi_v) ? (step > 0 ? n0 : -n0 - 1) : (long long)zxv_as_number(hi_v);
-  if (lo < 0) {
-    lo += n0;
-  }
-  if (hi < 0 && !py_absent(hi_v)) {
-    hi += n0;
-  }
-  if (step > 0) {
-    if (lo < 0) {
-      lo = 0;
-    }
-    if (hi > n0) {
-      hi = n0;
-    }
-  } else {
-    if (lo >= n0) {
-      lo = n0 - 1;
-    }
-    if (hi < -1) {
-      hi = -1;
-    }
-  }
+  ZxRange plan = py_slice_plan(args, n0);
   size_t stride = np_shape_size(shape) / (size_t)(n0 ? n0 : 1);
   zx_value out_data = zxv_array();
   size_t oidx = 0, rows = 0;
-  for (long long r = lo; step > 0 ? r < hi : r > hi; r += step) {
+  for (long long row = 0; row < plan.count; row++) {
+    long long r = plan.first + row * plan.step;
     for (size_t s = 0; s < stride; s++) {
       zxv_set(out_data, zxv_number((double)oidx++),
               zxv_get(data, zxv_number((double)((size_t)r * stride + s))));

@@ -287,7 +287,8 @@ static void np_attach(Value a, Value dtype) {
   zx_set(a, "strides", py_tuple_from_array(strides));
   zx_set(a, "device", "cpu");
   zx_set(a, "base", zx_null());
-  zx_set(a, "flat", data);
+  Value flat = zxv_bind(np_flat_property, a);
+  zxv_define_property(a, zx("flat"), zx_props("get", flat, "set", flat));
   zx_set(a, "ctypes", zx_props("shape", shape, "strides", strides));
   zx_set(a, "flags",
          zx_props("writeable", zx_bool(1), "c_contiguous", zx_bool(1), "f_contiguous",

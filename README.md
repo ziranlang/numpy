@@ -37,13 +37,21 @@ reset/close/context methods and errors. `ndindex` advances coordinates without
 forming a total-size product; partial reads from a virtual 10^18-position
 shape are included. These checks do not establish all iterator options.
 
+`ndarray.flat` now creates an independent stateful `flatiter` with parent
+storage, index/coordinate metadata, indexing, cycling assignment, copy and
+array conversion. Slice boundaries use `ziran/math`'s neutral range plan via
+the shared Python index adapter. The 661-case comparison retains all prior
+cases and adds 37 flat iterator observations across all seven Linux paths;
+105 focused observations also match Linux and Chromium using one image.
+NumPy scalar wrappers, general strided parents and the full conversion/error
+surface remain incomplete.
+
 Remaining gaps include complete `nditer` flags, buffering, general strided
 layouts, casting, dtype conversion, operand axes, iteration-shape overrides,
-remaining lifecycle methods and flat iteration;
+remaining lifecycle methods and remaining flat iterator edge cases;
 complete complex arithmetic and scalar `.item()` behavior; random
 streams; string, masked and record arrays; subscript helper objects; nested
-iterators; and complete inspection, testing and typing namespaces. The existing
-flat-iteration probe still compares only its observed values. Allocation
+iterators; and complete inspection, testing and typing namespaces. Allocation
 behavior beyond the measured partial-consumption inputs remains unverified.
 
 The SDK retains a pinned 605-name inventory at
