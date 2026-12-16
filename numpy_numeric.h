@@ -165,11 +165,11 @@ static Value np_numeric(Value op, Value args) {
       zx_set(out, j++, np_cast_one(np_dtype_name(y), item));
     }
     if (limit > j) {
-      char message[160];
-      snprintf(message, sizeof(message),
-               "iterator too short: Expected %.0f but iterator had only %d items.",
-               limit, j);
-      py_throw("ValueError", message);
+      py_throw_val(
+          "ValueError",
+          zxv_concat(zxv_concat(zx("iterator too short: Expected "), zx_text(limit)),
+                     zxv_concat(zx(" but iterator had only "),
+                                zxv_concat(zx_text(j), zx(" items.")))));
     }
     return np_make(out, py_tuple_from_array(zx_list(j)), np_dtype_name(y));
   }
