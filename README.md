@@ -68,11 +68,19 @@ module-level `np.ptp` remains available. Python builtin attribute handling,
 class-level descriptors, assignment and deletion have separate verification
 requirements; this result covers instance reads through the measured paths.
 
+The subsequent mutation checks cover readonly assignment and deletion errors
+for these three names, preserving array values. The 144-observation Python
+fixture matches Linux ZX, native Linux and Chromium. Eighteen equivalent
+mutation cases and twenty `s_`/`index_exp` cases pass all seven suite paths.
+The helpers preserve key identity, wrap non-tuples according to `maketuple`,
+and use the shared Python slice constructor for raw slice bounds. Their focused
+checks do not establish ndarray indexing through these keys or general views.
+
 Remaining gaps include complete `nditer` flags, buffering, general strided
 layouts, casting, dtype conversion, operand axes, iteration-shape overrides,
 remaining lifecycle methods and remaining flat iterator edge cases;
 complete complex arithmetic and scalar `.item()` behavior; random
-streams; string, masked and record arrays; subscript helper objects; remaining
+streams; string, masked and record arrays; complete subscript helper behavior; remaining
 nested iterator options; and complete inspection, testing and typing namespaces.
 Allocation behavior beyond the measured partial-consumption inputs remains
 unverified.

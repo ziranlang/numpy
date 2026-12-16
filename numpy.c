@@ -297,6 +297,8 @@ static zx_value np_allclose(zx_value ctx, zx_value args) {
 static void zx_module_init(void) {
   np_init_options();
   NP_IO_EXPORTS();
+  zxv_export("index_exp", np_index_expression(1), "any");
+  zxv_export("s_", np_index_expression(0), "any");
   zxv_export("poly", zxv_bind(np_polynomial, zx("poly")), "(...args: any[]) => any");
   zxv_export("poly1d", zxv_bind(np_polynomial, zx("poly1d")),
              "(...args: any[]) => any");

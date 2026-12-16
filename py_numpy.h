@@ -586,6 +586,42 @@ static zx_value np_removed_attribute(zx_value name, zx_value args) {
   return zxv_null();
 }
 
+static int np_is_removed_attribute(zx_value name) {
+  return zxv_equal(name, zxv_string("itemset")) ||
+         zxv_equal(name, zxv_string("newbyteorder")) ||
+         zxv_equal(name, zxv_string("ptp"));
+}
+
+static zx_value np_readonly_attribute(zx_value name, zx_value args) {
+  (void)args;
+  py_throw_val(
+      "AttributeError",
+      zxv_method1(zxv_list(zxv_string("attribute '"), name,
+                           zxv_string("' of 'numpy.ndarray' objects is not writable")),
+                  "join", zxv_string("")));
+  return zxv_null();
+}
+
+static zx_value np_delattr(zx_value self, zx_value args) {
+  zx_value name = zxv_get(args, zxv_number(0));
+  if (np_is_removed_attribute(name)) {
+    return np_readonly_attribute(name, args);
+  }
+  /* Inspect keys without evaluating a possibly throwing descriptor. */
+  int enumerable = zxv_truth(zxv_method1(zxv_keys(self), "includes", name));
+  if (!zxv_truth(zxv_delete_property(self, name))) {
+    return np_readonly_attribute(name, args);
+  }
+  if (!enumerable) {
+    py_throw_val(
+        "AttributeError",
+        zxv_method1(zxv_list(zxv_string("'numpy.ndarray' object has no attribute '"),
+                             name, zxv_string("'")),
+                    "join", zxv_string("")));
+  }
+  return zxv_null();
+}
+
 static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   size_t nd = (size_t)zxv_length(shape);
   size_t sz = (size_t)zxv_length(data);
@@ -596,7 +632,8 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); i++) {
     zx_value name = zxv_string(removed[i]);
     zxv_define_property(obj, name,
-                        zxv_record("get", zxv_bind(np_removed_attribute, name)));
+                        zxv_record("get", zxv_bind(np_removed_attribute, name), "set",
+                                   zxv_bind(np_readonly_attribute, name)));
   }
   zxv_set(obj, zxv_string("tolist"), zxv_bind(np_tolist, obj));
   zxv_set(obj, zxv_string("reshape"), zxv_bind(np_reshape_m, obj));
@@ -621,6 +658,7 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   zxv_set(obj, zxv_string("__len__"), zxv_bind(np_len, obj));
   zxv_set(obj, zxv_string("__getitem__"), zxv_bind(np_getitem, obj));
   zxv_set(obj, zxv_string("__setitem__"), zxv_bind(np_setitem, obj));
+  zxv_set(obj, zxv_string("__delattr__"), zxv_bind(np_delattr, obj));
   zxv_set(obj, zxv_string("__getslice__"), zxv_bind(np_getslice, obj));
   zxv_set(obj, zxv_string("__iter__"), zxv_bind(np_iter, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(np_str, obj));

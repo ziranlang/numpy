@@ -48,6 +48,8 @@ export declare const memmap: (
   shape?: any,
   order?: string
 ) => any;
+export declare const index_exp: any;
+export declare const s_: any;
 export declare const poly: (...args: any[]) => any;
 export declare const poly1d: (...args: any[]) => any;
 export declare const polyadd: (...args: any[]) => any;

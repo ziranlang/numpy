@@ -1,3 +1,26 @@
+/* IndexExpression only chooses whether to wrap a key. Slice values and bound
+ * conversion are shared with the Python slice builtin. */
+static Value np_index_expression_get(Value self, Value args) {
+  Value item = zx_get(args, 0);
+  if (py_truth(zx_get(self, "maketuple")) &&
+      !(zxv_is_array(item) && zx_truth(zx_get(item, "$tuple")))) {
+    return py_tuple_from_array(zx_list(item));
+  }
+  return item;
+}
+
+static Value np_index_expression_slice(Value self, Value args) {
+  return np_index_expression_get(
+      self, zx_list(py_slice_new(zx_get(args, 0), zx_get(args, 1), zx_get(args, 2))));
+}
+
+static Value np_index_expression(int tuple) {
+  Value object = zx_props("maketuple", zx_bool(tuple));
+  zx_set(object, "__getitem__", zxv_bind(np_index_expression_get, object));
+  zx_set(object, "__getslice__", zxv_bind(np_index_expression_slice, object));
+  return object;
+}
+
 static int np_normalize(int i, int n) {
   if (i < 0) {
     i += n;
