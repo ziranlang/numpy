@@ -7,10 +7,10 @@
     "ziran/bytes": "51a9f78b14c85bcc74dbcebb65acfabca9692662",
     "ziran/math": "739b9837dbefa7031235d99fc18692e4fe9711d8",
     "ziran/python": "4e97c41054cd1bac60a0ae6c532487d8d32d8455",
-    "ziran/python-compression": "52d7e27b2ac6a731c0a8743a89c6ce3ae6c48552",
-    "ziran/python-re": "b20680f873e28f88cbfdc24ee65ac5edfa686911",
+    "ziran/python-compression": "ff1a1af074837e24dfe0693f71c17017c727db85",
+    "ziran/python-re": "c10f8f935c50163bd336aa1eca96ba342421cf22",
     "ziran/statistics": "9cdc3c6ba0f04a47ce6e4b0f961fa51d3215be12",
-    "ziran/time": "553676bb86220983ea6a13448127fe6722361a4b"
+    "ziran/time": "1857f28d2210ec5a9ae3301a88c0e726acdfa16f"
   },
   "entries": {
     "numpy": {
