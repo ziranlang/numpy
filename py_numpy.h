@@ -568,12 +568,36 @@ static zx_value np_var_b(zx_value self, zx_value args) {
   return np_reduce_m(zxv_number(8), zxv_list(self));
 }
 
+/* NumPy 2.x keeps these names as descriptors which fail on instance access.
+ * Put them on the common representation, including linalg-produced arrays. */
+static zx_value np_removed_attribute(zx_value name, zx_value args) {
+  (void)args;
+  if (zxv_equal(name, zxv_string("itemset"))) {
+    py_throw("AttributeError", "`itemset` was removed from the ndarray class in "
+                               "NumPy 2.0. Use `arr[index] = value` instead.");
+  }
+  if (zxv_equal(name, zxv_string("newbyteorder"))) {
+    py_throw("AttributeError", "`newbyteorder` was removed from the ndarray class "
+                               "in NumPy 2.0. Use "
+                               "`arr.view(arr.dtype.newbyteorder(order))` instead.");
+  }
+  py_throw("AttributeError", "`ptp` was removed from the ndarray class in NumPy "
+                             "2.0. Use np.ptp(arr, ...) instead.");
+  return zxv_null();
+}
+
 static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   size_t nd = (size_t)zxv_length(shape);
   size_t sz = (size_t)zxv_length(data);
   zx_value obj = zxv_record("_ndarray", zxv_boolean(1), "_data", data, "shape", shape,
                             "ndim", zxv_number((double)nd), "size",
                             zxv_number((double)sz), "dtype", dtype);
+  const char *const removed[] = {"itemset", "newbyteorder", "ptp"};
+  for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); i++) {
+    zx_value name = zxv_string(removed[i]);
+    zxv_define_property(obj, name,
+                        zxv_record("get", zxv_bind(np_removed_attribute, name)));
+  }
   zxv_set(obj, zxv_string("tolist"), zxv_bind(np_tolist, obj));
   zxv_set(obj, zxv_string("reshape"), zxv_bind(np_reshape_m, obj));
   zxv_set(obj, zxv_string("flatten"), zxv_bind(np_flatten_m, obj));

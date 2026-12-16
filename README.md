@@ -58,6 +58,16 @@ row-major operands, broadcasts, empty groups, zero dimensions and errors.
 Complete flags, buffering, dtype conversion, output allocation, general strides,
 iterator shape introspection and conversion/error timing remain incomplete.
 
+The 705-case comparison retains those 696 cases and checks the NumPy 2.x
+removal descriptors for `ndarray.itemset`, `ndarray.newbyteorder` and
+`ndarray.ptp` on all seven paths. Reading these attributes raises the pinned
+`AttributeError` diagnostic. The common array constructor also supplies them
+to linalg-produced arrays. A separate 67-observation fixture matches Linux
+and Chromium, including repeated access and unchanged array contents. The
+module-level `np.ptp` remains available. Python builtin attribute handling,
+class-level descriptors, assignment and deletion have separate verification
+requirements; this result covers instance reads through the measured paths.
+
 Remaining gaps include complete `nditer` flags, buffering, general strided
 layouts, casting, dtype conversion, operand axes, iteration-shape overrides,
 remaining lifecycle methods and remaining flat iterator edge cases;
