@@ -126,21 +126,65 @@ static Value np_numeric(Value op, Value args) {
     zx_set(zx_get(view, "flags"), "writeable", zx_bool(0));
     return view;
   }
-  if (zx_equal(op, "fromiter") || zx_equal(op, "fromstring")) {
+  if (zx_equal(op, "fromiter")) {
+    x = py_require_arg(args, argc, 0, kw, "iter");
+    y = py_require_arg(args, argc, 1, kw, "dtype");
+    Value requested = py_arg(args, argc, 2, kw, "count", zx(-1));
+    double limit = zx_number(requested);
+    if (!zxv_is_number(requested) || !isfinite(limit) || floor(limit) != limit) {
+      py_throw("TypeError", "an integer is required");
+    }
+    Value source = x;
+    if (zx_equal(zxv_typeof(zx_get(source, "__iter__")), "function")) {
+      source = zx_method(source, "__iter__");
+    }
+    int lazy = zx_equal(zxv_typeof(zx_get(source, "next")), "function");
+    if (!lazy) {
+      if (!zxv_is_array(source) && !zxv_is_string(source) && !py_is_bytes(source)) {
+        py_throw("TypeError", "object is not iterable");
+      }
+      source = py_to_array(source);
+    }
+    int j = 0;
+    while (limit == -1 || j < limit) {
+      Value item;
+      if (lazy) {
+        Value next = zx_method(source, "next");
+        if (zx_truth(zx_get(next, "done"))) {
+          break;
+        }
+        item = zx_get(next, "value");
+      } else {
+        if (j >= zx_length(source)) {
+          break;
+        }
+        item = zx_get(source, j);
+      }
+      /* Cast as each item is read, so conversion errors do not drain the
+       * remainder of a stateful input. */
+      zx_set(out, j++, np_cast_one(np_dtype_name(y), item));
+    }
+    if (limit > j) {
+      char message[160];
+      snprintf(message, sizeof(message),
+               "iterator too short: Expected %.0f but iterator had only %d items.",
+               limit, j);
+      py_throw("ValueError", message);
+    }
+    return np_make(out, py_tuple_from_array(zx_list(j)), np_dtype_name(y));
+  }
+  if (zx_equal(op, "fromstring")) {
     int count = zx_number(py_arg(args, argc, 2, kw, "count", zx(-1)));
-    int str = zx_equal(op, "fromstring");
     Value sep = py_arg(args, argc, 3, kw, "sep", zx(" "));
-    Value src = str ? zx_method(zx_method(x, "trim"), "split", sep) : py_to_array(x);
+    Value src = zx_method(zx_method(x, "trim"), "split", sep);
     int j = 0;
     for (int i = 0; i < zx_length(src) && (count < 0 || j < count); i++) {
       Value v = zx_get(src, i);
-      if (str) {
-        v = zx_method(v, "trim");
-        if (!zx_length(v)) {
-          continue;
-        }
-        v = zx(zx_number(v));
+      v = zx_method(v, "trim");
+      if (!zx_length(v)) {
+        continue;
       }
+      v = zx(zx_number(v));
       zx_set(out, j++, v);
     }
     if (count > j) {

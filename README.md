@@ -25,12 +25,21 @@ binary floating-point encoding to `bytes`. NumPy owns array shapes, dtype
 selection, upstream defaults and exception behavior. See `zx-package.json`
 for the exact dependency revisions and packaged headers.
 
-Remaining gaps include lazy `ndindex`, `ndenumerate`, `nditer` and flat
-iteration; complete complex arithmetic and scalar `.item()` behavior; random
+`ndindex` and `ndenumerate` now advance through the shared iterator protocol.
+Default `nditer` yields readonly, non-owning zero-dimensional ndarray views;
+multiple operands use the existing broadcast offsets. `fromiter` reads only
+its requested count, including from unbounded iterators. The 598-case local
+comparison includes partial consumption, identity, repeated exhaustion, empty
+and scalar shapes, parent writes and yielded dtype/shape on all six frontends
+and Python native. These checks do not establish all iterator options.
+
+Remaining gaps include complete `nditer` flags, buffering, order, casting and
+lifecycle methods, large-shape indexing limits and flat iteration;
+complete complex arithmetic and scalar `.item()` behavior; random
 streams; string, masked and record arrays; subscript helper objects; nested
 iterators; and complete inspection, testing and typing namespaces. The existing
-iteration probes compare only their observed values. They do not establish
-iterator identity, exhaustion, yielded types or allocation behavior.
+flat-iteration probe still compares only its observed values. Allocation
+behavior beyond the measured partial-consumption inputs remains unverified.
 
 The SDK retains a pinned 605-name inventory at
 [NumPy coverage](https://ziran-lang.org/coverage/numpy), including unsupported

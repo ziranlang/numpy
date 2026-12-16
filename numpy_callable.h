@@ -5,10 +5,8 @@
 
 /* Object-callable adapters: vectorize, frompyfunc, fromfunction,
  * apply_along_axis, apply_over_axes, iteration helpers, emath and the
- * exceptions namespace. Iteration helpers return plain lists rather than
- * iterator objects because the portability contract shares one result shape
- * across every frontend; upstream lazy-iterator behavior stays a documented
- * gap. */
+ * exceptions namespace. Iterator adapters use the shared Python next/iter
+ * protocol; shape and yielded-value rules remain NumPy semantics. */
 
 static zx_value np_error_message(zx_value message, zx_value args) {
   (void)args;
@@ -70,15 +68,7 @@ static zx_value np_too_hard_error_type(void) {
 
 /* Row-major coordinate tuple for a flat index; callers guarantee dim > 0. */
 static zx_value np_coords(zx_value shape, size_t index) {
-  size_t nd = (size_t)zxv_length(shape);
-  zx_value coords = zxv_array();
-  size_t rest = index;
-  for (size_t d = nd; d-- > 0;) {
-    size_t dim = (size_t)zxv_as_number(zxv_get(shape, zxv_number((double)d)));
-    zxv_set(coords, zxv_number((double)d), zxv_number((double)(rest % dim)));
-    rest /= dim;
-  }
-  return py_tuple_from_array(coords);
+  return py_tuple_from_array(np_positions(shape, (int)index));
 }
 
 /* Map a callable over every leaf; vectorize and frompyfunc share this core
@@ -233,20 +223,76 @@ static zx_value np_apply_over_axes(zx_value mode, zx_value args) {
   return cur;
 }
 
+static Value np_cursor_self(Value self, Value args) {
+  (void)args;
+  return self;
+}
+
+/* A single-element property-backed storage view, as used for mapped arrays.
+ * The bound owner keeps the source alive and reads its current value. */
+static Value np_cursor_element(Value owner, Value args) {
+  (void)args;
+  return zx_get(zx_get(zx_get(owner, 0), "_data"), zx_get(owner, 1));
+}
+
+static Value np_cursor_view(Value cursor, Value operand, int offset) {
+  Value data = zx_props("length", 1);
+  zxv_define_property(
+      data, zx("0"),
+      zx_props("get", zxv_bind(np_cursor_element, zx_list(operand, offset))));
+  Value view = np_make(data, py_tuple_from_array(zx_array()), np_dtype_name(operand));
+  zx_set(view, "base", cursor);
+  zx_set(view, "_readonly", zx_bool(1));
+  zx_set(zx_get(view, "flags"), "writeable", zx_bool(0));
+  zx_set(zx_get(view, "flags"), "owndata", zx_bool(0));
+  return view;
+}
+
+static Value np_cursor_next(Value self, Value args) {
+  (void)args;
+  int i = zx_number(zx_get(self, "_index"));
+  int count = zx_number(zx_get(self, "_count"));
+  if (i >= count) {
+    return zx_props("done", zx_bool(1));
+  }
+  Value shape = zx_get(self, "_shape"), result;
+  int mode = zx_number(zx_get(self, "_mode"));
+  if (mode == 0) {
+    result = np_coords(shape, (size_t)i);
+  } else if (mode == 1) {
+    result = py_tuple_from_array(
+        zx_list(np_coords(shape, (size_t)i), zx_get(zx_get(self, "_data"), i)));
+  } else {
+    Value operands = zx_get(self, "_operands"), values = zx_array();
+    int n = zx_length(operands);
+    for (int j = 0; j < n; j++) {
+      Value operand = zx_get(operands, j);
+      int offset = np_broadcast_offset(np_dims(operand), shape, i);
+      zx_set(values, j, np_cursor_view(self, operand, offset));
+    }
+    result = n == 1 ? zx_get(values, 0) : py_tuple_from_array(values);
+  }
+  zx_set(self, "_index", i + 1);
+  return zx_props("done", zx_bool(0), "value", result);
+}
+
+static Value np_cursor(int mode, Value shape, int count) {
+  Value self = zx_props("_mode", mode, "_shape", shape, "_index", 0, "_count", count);
+  zx_set(self, "next", zxv_bind(np_cursor_next, self));
+  zx_set(self, "__iter__", zxv_bind(np_cursor_self, self));
+  return self;
+}
+
 static zx_value np_ndenumerate(zx_value mode, zx_value args) {
   (void)mode;
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  zx_value arr = np_as_array(py_require_arg(args, n, 0, kw, "array"));
+  zx_value arr = np_typed_array(py_require_arg(args, n, 0, kw, "arr"), zx_null(), 0);
   zx_value shape = zxv_get(arr, zxv_string("shape"));
   size_t count = np_shape_size(shape);
   zx_value data = zxv_get(arr, zxv_string("_data"));
-  zx_value out = zxv_array();
-  for (size_t i = 0; i < count; i++) {
-    zxv_set(out, zxv_number((double)i),
-            py_tuple_from_array(
-                zxv_list(np_coords(shape, i), zxv_get(data, zxv_number((double)i)))));
-  }
+  zx_value out = np_cursor(1, shape, (int)count);
+  zx_set(out, "_data", data);
   return out;
 }
 
@@ -265,19 +311,41 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
     }
   }
   zx_value shape = py_tuple_from_array(dims);
-  size_t count = np_shape_size(shape);
-  zx_value out = zxv_array();
-  for (size_t i = 0; i < count; i++) {
-    zxv_set(out, zxv_number((double)i), np_coords(shape, i));
+  for (size_t i = 0; i < (size_t)zxv_length(shape); i++) {
+    Value dim = zx_get(shape, (int)i);
+    if (!zxv_is_number(dim) || floor(zx_number(dim)) != zx_number(dim)) {
+      py_throw("TypeError", "an integer is required");
+    }
+    if (zx_number(dim) < 0) {
+      py_throw("ValueError", "negative dimensions are not allowed");
+    }
   }
-  return out;
+  size_t count = np_shape_size(shape);
+  return np_cursor(0, shape, (int)count);
 }
 
 static zx_value np_nditer(zx_value mode, zx_value args) {
   (void)mode;
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  return np_flat(py_require_arg(args, n, 0, kw, "op"));
+  Value input = py_require_arg(args, n, 0, kw, "op");
+  Value raw = zxv_is_array(input) ? input : zx_list(input);
+  if (!zx_length(raw)) {
+    py_throw("ValueError", "Must provide at least one operand");
+  }
+  Value operands = zx_array(), shape = zx_array();
+  for (int i = 0; i < zx_length(raw); i++) {
+    Value operand = np_typed_array(zx_get(raw, i), zx_null(), 0);
+    zx_set(operands, i, operand);
+    shape = np_broadcast_shape(shape, np_dims(operand));
+  }
+  int count = (int)np_shape_size(shape);
+  if (!count) {
+    py_throw("ValueError", "Iteration of zero-sized operands is not enabled");
+  }
+  Value out = np_cursor(2, shape, count);
+  zx_set(out, "_operands", operands);
+  return out;
 }
 
 /* np.emath: real results for nonnegative inputs, complex branch cuts for
