@@ -4,12 +4,12 @@
   "license": "BSD-3-Clause",
   "description": "NumPy arrays, numerical functions, file formats and linear algebra.",
   "dependencies": {
-    "ziran/bytes": "dc01e6cc8c3a9432ac8c7681643b097240e977b7",
+    "ziran/bytes": "042efe245f77772e3144b03caa6cc856249d5273",
     "ziran/math": "e6407b0c7b35a7f50b226f1ff4cc4221b8a7d4c5",
-    "ziran/python": "c8a97ecd76e4325de05bf7be60da6ff0c67505b2",
-    "ziran/python-compression": "485b4963e20392c73050f64ec53afd280b1d5065",
-    "ziran/python-re": "4db612cb979a8b99de08e370f5550b4a52705d5b",
-    "ziran/statistics": "9cdc3c6ba0f04a47ce6e4b0f961fa51d3215be12",
+    "ziran/python": "e4326208a6d166bf05482bc1eae2612ab5f0317a",
+    "ziran/python-compression": "c83ae71062726f700de54fe13a43aa5f0e49c520",
+    "ziran/python-re": "f25b70d7bb940b322af20feed22b1c22d7cd42fc",
+    "ziran/statistics": "386cf82d5414a7530ddb270b80633f49b4b0a0a6",
     "ziran/time": "c55220081868199b6383aa7bf216105a3e8f4f32"
   },
   "entries": {
