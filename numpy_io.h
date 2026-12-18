@@ -293,29 +293,14 @@ static Value np_io_method(Value arr, Value op, Value args) {
 
 #define NP_IO_EXPORTS()                                                                \
   zxv_export(                                                                          \
-      "save", zxv_bind(nio_save, zx_null()),                                           \
-      "(file: any, arr: any, allow_pickle?: boolean, fix_imports?: boolean) => null"); \
-  zxv_export("load", zxv_bind(nio_load, zx_null()),                                    \
-             "(file: any, mmap_mode?: any, allow_pickle?: boolean, fix_imports?: "     \
-             "boolean, encoding?: string) => any");                                    \
-  zxv_export("savez", zxv_bind(nio_savez, zx(0)),                                      \
-             "(file: any, ...args: any[]) => null");                                   \
-  zxv_export("savez_compressed", zxv_bind(nio_savez, zx(1)),                           \
-             "(file: any, ...args: any[]) => null");                                   \
-  zxv_export("savetxt", zxv_bind(nio_savetxt, zx_null()),                              \
-             "(fname: any, X: any, fmt?: any, delimiter?: string, newline?: string, "  \
-             "header?: string, footer?: string, comments?: string, encoding?: "        \
-             "string) => null");                                                       \
-  zxv_export("loadtxt", zxv_bind(nio_loadtxt, zx(0)),                                  \
-             "(fname: any, ...args: any[]) => any");                                   \
-  zxv_export("genfromtxt", zxv_bind(nio_loadtxt, zx(1)),                               \
-             "(fname: any, ...args: any[]) => any");                                   \
-  zxv_export("fromfile", zxv_bind(nio_fromfile, zx_null()),                            \
-             "(file: any, dtype?: any, count?: number, sep?: string, offset?: "        \
-             "number) => any");                                                        \
-  zxv_export("fromregex", zxv_bind(nio_fromregex, zx_null()),                          \
-             "(file: any, regexp: any, dtype: any, encoding?: string) => any");        \
-  zxv_export("memmap", zxv_bind(nio_memmap, zx_null()),                                \
-             "(filename: any, dtype?: any, mode?: string, offset?: number, shape?: "   \
-             "any, order?: string) => any")
+      "save", zxv_bind(nio_save, zx_null())); \
+  zxv_export("load", zxv_bind(nio_load, zx_null()));                                    \
+  zxv_export("savez", zxv_bind(nio_savez, zx(0)));                                   \
+  zxv_export("savez_compressed", zxv_bind(nio_savez, zx(1)));                                   \
+  zxv_export("savetxt", zxv_bind(nio_savetxt, zx_null()));                                                       \
+  zxv_export("loadtxt", zxv_bind(nio_loadtxt, zx(0)));                                   \
+  zxv_export("genfromtxt", zxv_bind(nio_loadtxt, zx(1)));                                   \
+  zxv_export("fromfile", zxv_bind(nio_fromfile, zx_null()));                                                        \
+  zxv_export("fromregex", zxv_bind(nio_fromregex, zx_null()));        \
+  zxv_export("memmap", zxv_bind(nio_memmap, zx_null()))
 #endif
