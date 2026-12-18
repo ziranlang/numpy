@@ -14,7 +14,7 @@ static Value nio_path(Value v) {
 }
 
 static Value nio_open(Value path, const char *mode) {
-  return zx_call(zxv_import("../python/builtin_io.c", "open"), path, mode);
+  return zx_call(zxv_import("ziran/python/builtin_io.c", "open"), path, mode);
 }
 
 static int nio_int(Value v) {
@@ -92,7 +92,7 @@ static Value nio_read(Value file, int offset, int count, int text) {
     zx_method(f, "close");
   }
   if (text && own && zx_truth(zx_method(path, "endsWith", ".gz"))) {
-    bytes = zx_call(zxv_import("../python-compression/gzip.c", "decompress"), bytes);
+    bytes = zx_call(zxv_import("ziran/python-compression/gzip.c", "decompress"), bytes);
   }
   return text ? nio_text(bytes) : bytes;
 }
@@ -105,7 +105,7 @@ static Value nio_write(Value file, Value content, const char *ext, int text) {
   }
   int gzip = text && own && zx_truth(zx_method(path, "endsWith", ".gz"));
   if (gzip) {
-    content = zx_call(zxv_import("../python-compression/gzip.c", "compress"),
+    content = zx_call(zxv_import("ziran/python-compression/gzip.c", "compress"),
                       nio_utf8(content));
   }
   Value f = own ? nio_open(path, text && !gzip ? "w" : "wb") : file;

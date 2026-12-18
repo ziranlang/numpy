@@ -460,7 +460,7 @@ static Value nio_fromregex(Value unused, Value args) {
   Value text = nio_read(file, 0, -1, 1),
         matches =
             zxv_is_string(pattern)
-                ? zx_call(zxv_import("../python-re/re.c", "findall"), pattern, text)
+                ? zx_call(zxv_import("ziran/python-re/re.c", "findall"), pattern, text)
                 : zx_method(pattern, "findall", text);
   Value rows = zx_array();
   for (int i = 0; i < zx_length(matches); i++) {

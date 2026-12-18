@@ -133,7 +133,7 @@ static Value nio_parse_npy(Value bytes, Value stream, Value file, Value mode,
  * NumPy also writes ZIP64 local headers for small streamed entries. */
 static uint32_t nio_crc(Value bytes) {
   return (uint32_t)zx_number(
-      zx_call(zxv_import("../python-compression/zlib.c", "crc32"), bytes));
+      zx_call(zxv_import("ziran/python-compression/zlib.c", "crc32"), bytes));
 }
 
 static void nio_zip_entry(Value out, Value index, Value key, Value array, int method) {
@@ -142,7 +142,7 @@ static void nio_zip_entry(Value out, Value index, Value key, Value array, int me
     py_throw("ValueError", "archive key is too long");
   }
   Value packed = method
-                     ? zx_call(zxv_import("../python-compression/zlib.c", "compress"),
+                     ? zx_call(zxv_import("ziran/python-compression/zlib.c", "compress"),
                                data, 6, -15)
                      : data;
   int offset = zx_length(out);
@@ -248,7 +248,7 @@ static Value nio_zip_get(Value state, Value args) {
   }
   Value data = nio_slice(bytes, pos, length);
   if (method == 8) {
-    data = zx_call(zxv_import("../python-compression/zlib.c", "decompress"), data, -15);
+    data = zx_call(zxv_import("ziran/python-compression/zlib.c", "decompress"), data, -15);
   } else if (method != 0) {
     py_throw("NotImplementedError", "unsupported ZIP compression");
   }
