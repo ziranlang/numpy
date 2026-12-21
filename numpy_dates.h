@@ -20,9 +20,8 @@ static int np_date_ordinal(Value v) {
   if (n != 4 && n != 7 && n < 10) {
     py_throw("ValueError", "invalid ISO date");
   }
-  int y = zx_number(zx_method(v, "slice", 0, 4)),
-      m = n >= 7 ? zx_number(zx_method(v, "slice", 5, 7)) : 1,
-      d = n >= 10 ? zx_number(zx_method(v, "slice", 8, 10)) : 1;
+  int y = zx_number(zxv_units(v, 0, 4)), m = n >= 7 ? zx_number(zxv_units(v, 5, 2)) : 1,
+      d = n >= 10 ? zx_number(zxv_units(v, 8, 2)) : 1;
   if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > ziran_days_in_month(y, m) ||
       (n >= 7 && zx_char_code(v, 4) != '-') || (n >= 10 && zx_char_code(v, 7) != '-')) {
     py_throw("ValueError", "invalid calendar date");
@@ -75,7 +74,7 @@ static Value np_week(Value mask) {
              : zxv_is_string(mask)
                  ? zx_length(mask) == 7 && zx_char_code(mask, 0) <= '1'
                        ? zx_char_code(mask, i) == '1'
-                       : zx_truth(zx_method(mask, "includes", days[i]))
+                       : zxv_find(mask, zx(days[i]), 0) >= 0
                  : zx_truth(zx_get(mask, i));
     count += on;
     zx_set(out, i, zx_bool(on));
@@ -88,7 +87,7 @@ static Value np_week(Value mask) {
 
 static int np_business(int day, Value week, Value holidays) {
   return day > 0 && zx_truth(zx_get(week, (day - 1) % 7)) &&
-         !zx_truth(zx_method(holidays, "includes", day));
+         zxv_index(holidays, zx(day), 0) < 0;
 }
 
 static Value np_dates(Value op, Value args) {
@@ -105,9 +104,9 @@ static Value np_dates(Value op, Value args) {
     if (zx_equal(unit, "D")) {
       text = np_date_text(ordinal);
     } else if (zx_equal(unit, "Y")) {
-      text = zx_method(text, "slice", 0, 4);
+      text = zxv_units(text, 0, 4);
     } else if (zx_equal(unit, "M")) {
-      text = zx_method(text, "slice", 0, 7);
+      text = zxv_units(text, 0, 7);
     }
     return np_day(ordinal, unit, text);
   }
@@ -132,15 +131,15 @@ static Value np_dates(Value op, Value args) {
   }
   if (zx_equal(op, "datetime_data")) {
     Value name = np_dtype_name(x);
-    int start = zx_number(zx_method(name, "indexOf", "["));
-    Value unit = start < 0 ? zx("generic") : zx_method(name, "slice", start + 1, -1);
+    int start = (int)zxv_find(name, zx("["), 0);
+    Value unit = start < 0 ? zx("generic")
+                           : zxv_units(name, start + 1, zx_length(name) - start - 2);
     int amount = 0, j = 0;
     while (j < zx_length(unit) && zx_char_code(unit, j) >= '0' &&
            zx_char_code(unit, j) <= '9') {
       amount = amount * 10 + zx_char_code(unit, j++) - '0';
     }
-    return py_tuple_from_array(
-        zx_list(zx_method(unit, "slice", j), amount ? amount : 1));
+    return py_tuple_from_array(zx_list(zxv_units_after(unit, j), amount ? amount : 1));
   }
   if (zx_equal(op, "datetime_as_string")) {
     return py_absent(y)
@@ -164,7 +163,7 @@ static Value np_dates(Value op, Value args) {
   if (!py_absent(h)) {
     h = np_flat(h);
     for (int i = 0; i < zx_length(h); i++) {
-      zx_method(holidays, "push", np_date_ordinal(zx_get(h, i)));
+      zxv_append(holidays, zx(np_date_ordinal(zx_get(h, i))));
     }
   }
   if (!py_absent(cal)) {
@@ -178,7 +177,7 @@ static Value np_dates(Value op, Value args) {
   if (zxv_is_array(x)) {
     Value out = zx_array();
     for (int i = 0; i < zx_length(x); i++) {
-      Value inputs = zx_method(args, "slice");
+      Value inputs = py_list_copy(args);
       zx_set(inputs, 0, zx_get(x, i));
       if ((offset || count) && zxv_is_array(y)) {
         zx_set(inputs, 1, zx_get(y, i));

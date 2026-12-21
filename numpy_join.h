@@ -4,9 +4,8 @@ static Value np_join_axis(Value arrays, int axis) {
   if (!count) {
     py_throw("ValueError", "need at least one array");
   }
-  Value first = zx_get(arrays, 0), shape = np_dims(first),
-        dims = zx_method(shape, "slice"), out = zx_array(),
-        dtype = np_dtype_name(first);
+  Value first = zx_get(arrays, 0), shape = np_dims(first), dims = py_list_copy(shape),
+        out = zx_array(), dtype = np_dtype_name(first);
   int rank = zx_length(shape);
   axis = np_axis(axis, rank);
   int width = 0, groups = 1, stride = np_stride(shape, axis);
@@ -108,7 +107,7 @@ static Value np_join_arrays(Value op, Value args) {
     int depth = np_block_depth(x), rank = np_block_rank(x);
     return np_block(x, depth, rank > depth ? rank : depth);
   }
-  if (unstack || zx_truth(zx_method(op, "endsWith", "split"))) {
+  if (unstack || zxv_ends_with(op, zx("split"))) {
     Value a = np_as_array(x), s = np_dims(a);
     int axis = zx_equal(op, "hsplit") && zx_length(s) > 1 ? 1
                : zx_equal(op, "dsplit")

@@ -233,8 +233,8 @@ static Value np_scalar_types(void) {
   Value list = zx_array();
   for (size_t i = 0; i < sizeof(np_aliases) / sizeof(np_aliases[0]); i++) {
     Value ctor = np_type_ctor(np_aliases[i][1]);
-    if (!zx_truth(zx_method(list, "includes", ctor))) {
-      zx_method(list, "push", ctor);
+    if (zxv_index(list, ctor, 0) < 0) {
+      zxv_append(list, ctor);
     }
   }
   return py_tuple_from_array(list);
@@ -526,7 +526,7 @@ static Value np_array_query(Value op, Value args) {
   if (zx_equal(op, "isfortran")) {
     return zx_bool(zx_truth(zx_get(a, "_fortran")) && zx_length(shape) > 1);
   }
-  if (zx_truth(zx_method(op, "endsWith", "_like"))) {
+  if (zxv_ends_with(op, zx("_like"))) {
     Value fill = zx_equal(op, "full_like") ? zx_get(args, 1)
                                            : zx(zx_equal(op, "ones_like") ? 1 : 0);
     return np_fill_ctor(zx(2), zx_list(shape, fill, np_dtype_name(a)));

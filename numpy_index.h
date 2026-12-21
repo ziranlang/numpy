@@ -101,26 +101,26 @@ static Value np_indexing(Value op, Value args) {
     Value a = np_fill_ctor(zx(1), zx_list(zx_list(n, n)));
     return np_indexing(zx("nonzero"), zx_list(zx_call(y, a, py_absent(z) ? zx(0) : z)));
   }
-  if (zx_truth(zx_method(op, "includes", "_indices"))) {
-    int from = zx_truth(zx_method(op, "endsWith", "_from"));
+  if ((zxv_find(op, zx("_indices"), 0) >= 0)) {
+    int from = zxv_ends_with(op, zx("_from"));
     Value shape = np_dims(np_operand(x));
     int n = from ? np_dim(shape, 0) : zx_number(x),
         m = from           ? np_dim(shape, 1)
             : py_absent(z) ? n
                            : zx_number(z),
         k = py_absent(y) ? 0 : zx_number(y);
-    if (zx_truth(zx_method(op, "startsWith", "diag"))) {
+    if (zxv_starts_with(op, zx("diag"))) {
       int rank = from ? zx_length(shape) : py_absent(y) ? 2 : zx_number(y);
       for (int i = 0; i < rank; i++) {
         zx_set(out, i, np_vector(np_range(n)));
       }
       return py_tuple_from_array(out);
     }
-    int lower = zx_truth(zx_method(op, "startsWith", "tril"));
+    int lower = zxv_starts_with(op, zx("tril"));
     for (int i = 0; i < n; i++) {
       for (int j = 0; j < m; j++) {
         if (lower ? j - i <= k : j - i >= k) {
-          zx_method(out, "push", zx_list(i, j));
+          zxv_append(out, zx_list(i, j));
         }
       }
     }
@@ -180,7 +180,7 @@ static Value np_indexing(Value op, Value args) {
     int flat = zx_equal(op, "flatnonzero");
     for (int i = 0; i < n; i++) {
       if (zx_truth(zx_get(data, i))) {
-        zx_method(out, "push", flat ? zx(i) : np_positions(s, i));
+        zxv_append(out, flat ? zx(i) : np_positions(s, i));
       }
     }
     if (flat) {
@@ -273,22 +273,22 @@ static Value np_indexing(Value op, Value args) {
   }
   if (zx_equal(op, "trim_zeros")) {
     int l = 0, r = n;
-    Value mode = py_absent(y) ? zx("fb") : zx_method(y, "toLowerCase");
-    if (zx_truth(zx_method(mode, "includes", "f"))) {
+    Value mode = py_absent(y) ? zx("fb") : py_lower(y);
+    if (zxv_find(mode, zx("f"), 0) >= 0) {
       while (l < r && !np_at(data, l)) {
         l++;
       }
     }
-    if (zx_truth(zx_method(mode, "includes", "b"))) {
+    if (zxv_find(mode, zx("b"), 0) >= 0) {
       while (l < r && !np_at(data, r - 1)) {
         r--;
       }
     }
-    return np_vector(zx_method(data, "slice", l, r));
+    return np_vector(zxv_range(data, l, r - l));
   }
   int insert = zx_equal(op, "insert"), del = zx_equal(op, "delete"),
       put = zx_equal(op, "put") || zx_equal(op, "put_along_axis"),
-      along = zx_truth(zx_method(op, "includes", "along"));
+      along = (zxv_find(op, zx("along"), 0) >= 0);
   Value ax =
       zx_equal(op, "put") || zx_equal(op, "extract")
           ? zx_null()
@@ -301,10 +301,10 @@ static Value np_indexing(Value op, Value args) {
   if (compress || del) {
     Value keep = zx_array();
     for (int i = 0; i < width; i++) {
-      if (compress ? zx_truth(zx_get(idx, i))
-                   : !zx_truth(zx_method(idx, "includes", i)) &&
-                         !zx_truth(zx_method(idx, "includes", i - width))) {
-        zx_method(keep, "push", i);
+      if (compress
+              ? zx_truth(zx_get(idx, i))
+              : zxv_index(idx, zx(i), 0) < 0 && zxv_index(idx, zx(i - width), 0) < 0) {
+        zxv_append(keep, zx(i));
       }
     }
     idx = keep;

@@ -28,8 +28,7 @@ static Value np_ordering(Value op, Value args) {
   int n = zx_length(data);
   if (zx_equal(op, "array_equal") || zx_equal(op, "array_equiv")) {
     Value b = np_as_array(y), t = np_dims(b);
-    if (zx_equal(op, "array_equal") &&
-        !zx_equal(zx_method(s, "join", ","), zx_method(t, "join", ","))) {
+    if (zx_equal(op, "array_equal") && !np_same_shape(s, t)) {
       return zx_bool(0);
     }
     for (int i = 1; i <= zx_length(s) && i <= zx_length(t); i++) {
@@ -58,7 +57,8 @@ static Value np_ordering(Value op, Value args) {
     int rev = digit && zx_length(bins) > 1 &&
               np_at(bins, 0) > np_at(bins, zx_length(bins) - 1);
     if (rev) {
-      bins = zx_method(zx_method(bins, "slice"), "reverse");
+      bins = py_list_copy(bins);
+      py_list_reverse(bins);
     }
     Value q = np_as_array(keys), v = zx_get(q, "_data");
     for (int i = 0; i < zx_length(v); i++) {
@@ -87,11 +87,10 @@ static Value np_ordering(Value op, Value args) {
     }
     return np_vector(idx);
   }
-  if (zx_truth(zx_method(op, "endsWith", "sort")) ||
-      zx_truth(zx_method(op, "endsWith", "partition")) ||
+  if (zxv_ends_with(op, zx("sort")) || zxv_ends_with(op, zx("partition")) ||
       zx_equal(op, "sort_complex")) {
-    int partition = zx_truth(zx_method(op, "endsWith", "partition")),
-        indices = zx_truth(zx_method(op, "startsWith", "arg"));
+    int partition = zxv_ends_with(op, zx("partition")),
+        indices = zxv_starts_with(op, zx("arg"));
     Value ax = py_arg(args, argc, partition ? 2 : 1, kw, "axis", zx(-1));
     if (py_absent(ax)) {
       s = zx_list(n);
@@ -122,16 +121,14 @@ static Value np_ordering(Value op, Value args) {
     Value other = np_flat(y);
     int inv = zx_truth(py_arg(args, argc, 3, kw, "invert", zx_bool(0)));
     for (int i = 0; i < n; i++) {
-      zx_set(out, i,
-             zx_bool(inv != zx_truth(zx_method(other, "includes", zx_get(data, i)))));
+      zx_set(out, i, zx_bool(inv != (zxv_index(other, zx_get(data, i), 0) >= 0)));
     }
     return np_make(out, zx_equal(op, "in1d") ? py_tuple_from_array(zx_list(n)) : s,
                    zx("bool"));
   }
-  int unique = zx_truth(zx_method(op, "startsWith", "unique"));
-  Value other = unique ? zx_array() : np_flat(y),
-        all = zx_method(data, "concat", other), idx = np_order(all),
-        counts = zx_array(), inv = zx_array(), first = zx_array();
+  int unique = zxv_starts_with(op, zx("unique"));
+  Value other = unique ? zx_array() : np_flat(y), all = py_list_concat(data, other),
+        idx = np_order(all), counts = zx_array(), inv = zx_array(), first = zx_array();
   int m = 0;
   for (int i = 0; i < zx_length(idx);) {
     int start = i, mask = 0, k = np_dim(idx, i);
@@ -161,13 +158,13 @@ static Value np_ordering(Value op, Value args) {
   if (zx_equal(op, "unique")) {
     Value tuple = zx_list(values);
     if (zx_truth(py_arg(args, argc, 1, kw, "return_index", zx_bool(0)))) {
-      zx_method(tuple, "push", np_vector(first));
+      zxv_append(tuple, np_vector(first));
     }
     if (zx_truth(py_arg(args, argc, 2, kw, "return_inverse", zx_bool(0)))) {
-      zx_method(tuple, "push", inverse);
+      zxv_append(tuple, inverse);
     }
     if (zx_truth(py_arg(args, argc, 3, kw, "return_counts", zx_bool(0)))) {
-      zx_method(tuple, "push", np_vector(counts));
+      zxv_append(tuple, np_vector(counts));
     }
     return zx_length(tuple) == 1 ? values : py_tuple_from_array(tuple);
   }

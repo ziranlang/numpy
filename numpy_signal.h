@@ -50,7 +50,7 @@ static Value np_covariance(Value x, Value y, int rowvar, int ddof, int normalize
         py_throw("ValueError", "sample sizes differ");
       }
       width = zx_length(r);
-      zx_method(rows, "push", r);
+      zxv_append(rows, r);
     }
   }
   size_t count = zx_length(rows);
@@ -162,7 +162,7 @@ static Value np_signal(Value op, Value args) {
           }
         }
       }
-      zx_method(result, "push", np_make(out, s, zx("float64")));
+      zxv_append(result, np_make(out, s, zx("float64")));
     }
     return zx_length(result) == 1 ? zx_get(result, 0) : py_tuple_from_array(result);
   }

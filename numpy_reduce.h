@@ -34,8 +34,15 @@ static Value np_flat(Value a) {
 }
 
 static Value np_splice_shape(Value s, int axis, int count, Value replacement) {
-  Value result = zx_method(s, "slice", 0, axis);
-  return zx_method(result, "concat", replacement, zx_method(s, "slice", axis + count));
+  Value result = zxv_range(s, 0, axis);
+  if (zxv_is_array(replacement)) {
+    zxv_splice(result, zx_length(result), 0, replacement);
+  } else {
+    zxv_append(result, replacement);
+  }
+  zxv_splice(result, zx_length(result), 0,
+             zxv_range(s, axis + count, zx_length(s) - axis - count));
+  return result;
 }
 
 static int np_less(double a, double b) {
@@ -75,13 +82,12 @@ static Value np_reduce_axis(Value op, Value args) {
   int argc = py_split_args(args, &kw);
   Value a = np_as_array(py_require_arg(args, argc, 0, kw, "a")), s = np_dims(a),
         data = zx_get(a, "_data"), out = zx_array();
-  int skip = zx_truth(zx_method(op, "startsWith", "nan"));
+  int skip = zxv_starts_with(op, zx("nan"));
   if (skip) {
-    op = zx_method(op, "slice", 3);
+    op = zxv_units_after(op, 3);
   }
   int quant = zx_equal(op, "quantile") || zx_equal(op, "percentile"),
-      median = zx_equal(op, "median"),
-      cum = zx_truth(zx_method(op, "startsWith", "cum")),
+      median = zx_equal(op, "median"), cum = zxv_starts_with(op, zx("cum")),
       prod = zx_equal(op, "prod") || zx_equal(op, "cumprod") ||
              zx_equal(op, "cumulative_prod"),
       avg = zx_equal(op, "average");
@@ -97,9 +103,9 @@ static Value np_reduce_axis(Value op, Value args) {
   Value dims = zx_array();
   for (int i = 0; i < zx_length(s); i++) {
     if (!flat && i != axis) {
-      zx_method(dims, "push", zx_get(s, i));
+      zxv_append(dims, zx_get(s, i));
     } else if (keep) {
-      zx_method(dims, "push", 1);
+      zxv_append(dims, zx(1));
     }
   }
   int lanes = np_shape_size(dims);

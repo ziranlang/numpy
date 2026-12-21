@@ -444,9 +444,8 @@ static zx_value la_path(LaTerm *terms, int n, LaIndices *out, zx_value optimize,
            "remaining\n----------------------------------------------------------------"
            "----------",
            formula, scale, maxscale, initial, optimized, speedup, intermediate);
-  return py_tuple_from_array(
-      zxv_list(path, zxv_concat(py_str_n(line, strlen(line)),
-                                zxv_method1(rows, "join", zxv_string("")))));
+  return py_tuple_from_array(zxv_list(
+      path, zxv_concat(py_str_n(line, strlen(line)), py_join(zxv_string(""), rows))));
 }
 
 static zx_value la_einsum(zx_value path, zx_value args) {

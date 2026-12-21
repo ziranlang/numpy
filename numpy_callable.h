@@ -241,7 +241,7 @@ static Value np_cursor_element(Value owner, Value args) {
 }
 
 static Value np_cursor_view(Value cursor, Value operand, int offset, int writable) {
-  Value data = zx_props("length", 1);
+  Value data = zx_list(zx_null());
   Value access = zxv_bind(np_cursor_element, zx_list(operand, offset));
   Value property = zx_props("get", access);
   if (writable) {
@@ -758,8 +758,7 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
 }
 
 static Value np_nditer_shape_text(Value shape) {
-  return zx_join("(", zx_method(shape, "join", ","), zx_length(shape) == 1 ? "," : "",
-                 ")");
+  return zx_join("(", np_shape_text(shape, ","), zx_length(shape) == 1 ? "," : "", ")");
 }
 
 static zx_value np_nditer(zx_value mode, zx_value args) {
@@ -801,7 +800,7 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
              "Iterator flags C_INDEX and F_INDEX cannot both be specified");
   }
   Value order = py_arg(args, n, 4, kw, "order", zx("K"));
-  order = py_absent(order) ? zx("K") : zx_method(order, "toUpperCase");
+  order = py_absent(order) ? zx("K") : py_upper(order);
   if (!zx_equal(order, "C") && !zx_equal(order, "F") && !zx_equal(order, "A") &&
       !zx_equal(order, "K")) {
     py_throw_val(
@@ -901,8 +900,7 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
   }
   int count = (int)np_shape_size(shape);
   for (int i = 0; i < zx_length(operands); i++) {
-    int broadcasts = !zx_equal(zx_method(zx_get(operand_shapes, i), "join", ","),
-                               zx_method(shape, "join", ","));
+    int broadcasts = !np_same_shape(zx_get(operand_shapes, i), shape);
     if (broadcasts && zx_truth(zx_get(no_broadcast, i))) {
       py_throw("ValueError",
                "non-broadcastable operand does not match the broadcast shape");

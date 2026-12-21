@@ -5,12 +5,14 @@ static Value nio_npy(Value input) {
   Value a = np_as_array(input), shape = np_dims(a), type = nio_descriptor(nio_name(a));
   Value header =
       zx_join("{'descr': '", type, "', 'fortran_order': False, 'shape': (",
-              zx_method(shape, "join", ", "), zx_length(shape) == 1 ? "," : "", "), }");
+              np_shape_text(shape, ", "), zx_length(shape) == 1 ? "," : "", "), }");
   /* NPY version 1 reserves growth space for the leading dimension and
    * pads the prefix, header and newline to the next 64-byte boundary. */
-  int spare = zx_length(shape) ? 21 - (int)zx_length(zx_text(zx_get(shape, 0))) : 0;
+  int spare = zx_length(shape)
+                  ? 21 - (int)zx_length(np_int_text(zx_number(zx_get(shape, 0))))
+                  : 0;
   int pad = spare + 64 - ((11 + (int)zx_length(header) + spare) % 64);
-  header = zx_join(header, zx_method(zx(" "), "repeat", pad), "\n");
+  header = zx_join(header, zxv_repeat(zx(" "), pad), "\n");
   Value out = zx_list(147, 'N', 'U', 'M', 'P', 'Y', 1, 0);
   nio_put(out, zx_length(header), 2);
   nio_append(out, nio_utf8(header));
@@ -32,14 +34,14 @@ static void nio_bad_npy(void) {
 }
 
 static int nio_key(Value header, const char *name) {
-  int at = zx_number(zx_method(header, "indexOf", zx_join("'", name, "'")));
+  int at = (int)zxv_find(header, zx_join("'", name, "'"), 0);
   if (at < 0) {
-    at = zx_number(zx_method(header, "indexOf", zx_join("\"", name, "\"")));
+    at = (int)zxv_find(header, zx_join("\"", name, "\""), 0);
   }
   if (at < 0) {
     nio_bad_npy();
   }
-  at = zx_number(zx_method(header, "indexOf", ":", at));
+  at = (int)zxv_find(header, zx(":"), at);
   if (at < 0) {
     nio_bad_npy();
   }
@@ -73,14 +75,14 @@ static Value nio_parse_npy(Value bytes, Value stream, Value file, Value mode,
   if (quote != '\'' && quote != '"') {
     py_throw("TypeError", "structured NPY dtype is not supported");
   }
-  int end = zx_number(zx_method(header, "indexOf", zxv_char(quote), i + 1));
+  int end = (int)zxv_find(header, zxv_char(quote), i + 1);
   if (end <= i + 1 || end - i > 10) {
     nio_bad_npy();
   }
-  Value type = zx_method(header, "slice", i + 1, end), name = nio_name(type);
+  Value type = zxv_units(header, i + 1, end - i - 1), name = nio_name(type);
   i = nio_key(header, "fortran_order");
-  int fortran = zx_equal(zx_method(header, "slice", i, i + 4), "True");
-  if (!fortran && !zx_equal(zx_method(header, "slice", i, i + 5), "False")) {
+  int fortran = zx_equal(zxv_units(header, i, 4), "True");
+  if (!fortran && !zx_equal(zxv_units(header, i, 5), "False")) {
     nio_bad_npy();
   }
   Value shape = zx_array();
@@ -102,7 +104,7 @@ static Value nio_parse_npy(Value bytes, Value stream, Value file, Value mode,
     if (i == begin || zx_length(shape) >= 64) {
       nio_bad_npy();
     }
-    zx_set(shape, zx_length(shape), nio_int(zx_method(header, "slice", begin, i)));
+    zx_set(shape, zx_length(shape), nio_int(zxv_units(header, begin, i - begin)));
     while (zx_char_code(header, i) == ' ') {
       i++;
     }
@@ -141,10 +143,10 @@ static void nio_zip_entry(Value out, Value index, Value key, Value array, int me
   if (zx_length(name) > 65535) {
     py_throw("ValueError", "archive key is too long");
   }
-  Value packed = method
-                     ? zx_call(zxv_import("ziran/python-compression/zlib.c", "compress"),
-                               data, 6, -15)
-                     : data;
+  Value packed =
+      method ? zx_call(zxv_import("ziran/python-compression/zlib.c", "compress"), data,
+                       6, -15)
+             : data;
   int offset = zx_length(out);
   uint32_t crc = nio_crc(data);
   for (int pass = 0; pass < 2; pass++) {
@@ -221,9 +223,9 @@ static Value nio_zip_get(Value state, Value args) {
   if (py_absent(bytes)) {
     py_throw("ValueError", "archive is closed");
   }
-  int i = zx_number(zx_method(names, "indexOf", key));
+  int i = (int)zxv_index(names, key, 0);
   if (i < 0) {
-    i = zx_number(zx_method(names, "indexOf", zx_join(key, ".npy")));
+    i = (int)zxv_index(names, zx_join(key, ".npy"), 0);
   }
   if (i < 0) {
     py_throw("KeyError", "unknown archive member");
@@ -248,7 +250,8 @@ static Value nio_zip_get(Value state, Value args) {
   }
   Value data = nio_slice(bytes, pos, length);
   if (method == 8) {
-    data = zx_call(zxv_import("ziran/python-compression/zlib.c", "decompress"), data, -15);
+    data =
+        zx_call(zxv_import("ziran/python-compression/zlib.c", "decompress"), data, -15);
   } else if (method != 0) {
     py_throw("NotImplementedError", "unsupported ZIP compression");
   }
@@ -298,8 +301,8 @@ static Value nio_archive(Value bytes, int limit) {
     }
     int size = nio_size(bytes, at + 28, 2);
     Value name = nio_text(nio_slice(bytes, at + 46, size));
-    Value key = zx_truth(zx_method(name, "endsWith", ".npy"))
-                    ? zx_method(name, "slice", 0, -4)
+    Value key = zxv_ends_with(name, zx(".npy"))
+                    ? zxv_units(name, 0, zx_length(name) - 4)
                     : name;
     zx_set(keys, i, key);
     zx_set(names, i, name);

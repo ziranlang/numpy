@@ -30,7 +30,7 @@ static Value np_poly_trim(Value a) {
   while (i + 1 < zx_length(a) && np_at(a, i) == 0) {
     i++;
   }
-  return zx_method(a, "slice", i);
+  return zxv_range(a, i, zx_length(a) - i);
 }
 
 static Value np_polynomial(Value op, Value args) {
@@ -131,7 +131,7 @@ static Value np_polynomial(Value op, Value args) {
     return np_convolution(np_poly_trim(a), np_poly_trim(b), zx("full"), 0);
   }
   if (zx_equal(op, "polydiv")) {
-    Value rem = zx_method(a, "slice");
+    Value rem = py_list_copy(a);
     if (!m || !np_at(b, 0)) {
       py_throw("ZeroDivisionError", "leading coefficient of divisor is zero");
     }
@@ -149,8 +149,8 @@ static Value np_polynomial(Value op, Value args) {
     while (offset < n - 1 && fabs(np_at(rem, offset)) < 1e-8) {
       offset++;
     }
-    return py_tuple_from_array(
-        zx_list(np_vector(out), np_vector(zx_method(rem, "slice", offset))));
+    return py_tuple_from_array(zx_list(
+        np_vector(out), np_vector(zxv_range(rem, offset, zx_length(rem) - offset))));
   }
   int size = n > m ? n : m;
   for (int i = 0; i < size; i++) {

@@ -1,8 +1,88 @@
 #ifndef ZIRAN_PY_NUMPY_H
 #define ZIRAN_PY_NUMPY_H
 
+#include "../math/digits.h"
+#include "../python/py_case.h"
 #include "../python/py_common.h"
 #include "../python/py_slice.h"
+#include "../python/py_text.h"
+
+/* Shapes and other integer lists compare item by item. */
+static int np_same_shape(zx_value a, zx_value b) {
+  double count = zxv_length(a);
+  if (count != zxv_length(b)) {
+    return 0;
+  }
+  for (double i = 0; i < count; i++) {
+    if (!zxv_equal(zxv_get(a, zxv_number(i)), zxv_get(b, zxv_number(i)))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* str(int) for a dimension, a count or an index. */
+static zx_value np_int_text(double value) {
+  char text[32];
+  snprintf(text, sizeof text, "%.0f", value);
+  return zxv_string(text);
+}
+
+/* The integers of SHAPE written with SEPARATOR between them. */
+static zx_value np_shape_text(zx_value shape, const char *separator) {
+  double count = zxv_length(shape);
+  zx_value parts = zxv_array();
+  for (double i = 0; i < count; i++) {
+    zxv_append(parts, np_int_text(zxv_as_number(zxv_get(shape, zxv_number(i)))));
+  }
+  return zxv_join_items(parts, zxv_string(separator));
+}
+
+/* The decimal digits of finite non-negative M rounded to KEEP significant
+ * digits, ties to even like C and Python formatting, and the decimal
+ * exponent of the first digit. Zero has the single digit 0. */
+static int np_round_digits(double m, int keep, char digits[ZIRAN_EXACT_DIGITS],
+                           int *exponent) {
+  if (m == 0) {
+    digits[0] = '0';
+    *exponent = 0;
+    return 1;
+  }
+  int point, count = ziran_exact_digits(m, digits, &point);
+  count = ziran_round_digits(digits, count, keep, &point);
+  *exponent = point - 1;
+  return count;
+}
+
+/* d.ddd with PLACES digits after the point from np_round_digits. */
+static zx_value np_mantissa_text(const char *digits, int count, int places) {
+  char text[128];
+  int at = 0;
+  text[at++] = digits[0];
+  if (places > 0) {
+    text[at++] = '.';
+    for (int i = 1; i <= places && at < (int)sizeof text; i++) {
+      text[at++] = i < count ? digits[i] : '0';
+    }
+  }
+  return zxv_string_from_utf8(text, (unsigned)at);
+}
+
+/* The digits of a non-negative integer-valued M in RADIX 8 or 16, exact for
+ * every double because the radix is a power of two. */
+static zx_value np_radix_text(double m, int radix) {
+  char reversed[1100];
+  int at = 0;
+  do {
+    reversed[at++] = "0123456789abcdef"[(int)fmod(m, radix)];
+    m = floor(m / radix);
+  } while (m > 0 && at < (int)sizeof reversed);
+  char text[1100];
+  for (int i = 0; i < at; i++) {
+    text[i] = reversed[at - 1 - i];
+  }
+  return zxv_string_from_utf8(text, (unsigned)at);
+}
 
 /* Shared C99 ndarray representation & operations for numpy and numpy.linalg. */
 
@@ -82,16 +162,14 @@ static zx_value np_str_rec(zx_value data, zx_value shape, size_t dim, size_t *of
       }
       zxv_set(parts, zxv_number((double)i), zxv_string(buf));
     }
-    return zxv_concat(
-        zxv_string("["),
-        zxv_concat(zxv_method1(parts, "join", zxv_string(" ")), zxv_string("]")));
+    return zxv_concat(zxv_string("["),
+                      zxv_concat(py_join(zxv_string(" "), parts), zxv_string("]")));
   }
   for (size_t i = 0; i < count; i++) {
     zxv_set(parts, zxv_number((double)i), np_str_rec(data, shape, dim + 1, offset));
   }
-  return zxv_concat(
-      zxv_string("["),
-      zxv_concat(zxv_method1(parts, "join", zxv_string("\n ")), zxv_string("]")));
+  return zxv_concat(zxv_string("["),
+                    zxv_concat(py_join(zxv_string("\n "), parts), zxv_string("]")));
 }
 
 static zx_value np_str(zx_value self, zx_value args) {
@@ -236,7 +314,7 @@ static zx_value np_iter(zx_value self, zx_value args) {
     zxv_set(rows, zxv_number((double)i),
             np_getitem(self, zxv_list(zxv_number((double)i))));
   }
-  return zxv_method0(rows, "values");
+  return py_list_iterator(rows);
 }
 
 static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
@@ -270,8 +348,7 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
           np_from_nested(zxv_get(arr, zxv_number((double)i)), &sub_shape);
       if (i == 0) {
         inner_shape = sub_shape;
-      } else if (!zxv_equal(zxv_method1(sub_shape, "join", zxv_string(",")),
-                            zxv_method1(inner_shape, "join", zxv_string(",")))) {
+      } else if (!np_same_shape(sub_shape, inner_shape)) {
         py_throw("ValueError", "inhomogeneous array shape");
       }
       for (size_t j = 0; j < (size_t)zxv_length(sub_data); j++) {
@@ -594,11 +671,11 @@ static int np_is_removed_attribute(zx_value name) {
 
 static zx_value np_readonly_attribute(zx_value name, zx_value args) {
   (void)args;
-  py_throw_val(
-      "AttributeError",
-      zxv_method1(zxv_list(zxv_string("attribute '"), name,
-                           zxv_string("' of 'numpy.ndarray' objects is not writable")),
-                  "join", zxv_string("")));
+  py_throw_val("AttributeError",
+               zxv_join_items(
+                   zxv_list(zxv_string("attribute '"), name,
+                            zxv_string("' of 'numpy.ndarray' objects is not writable")),
+                   zxv_string("")));
   return zxv_null();
 }
 
@@ -608,16 +685,16 @@ static zx_value np_delattr(zx_value self, zx_value args) {
     return np_readonly_attribute(name, args);
   }
   /* Inspect keys without evaluating a possibly throwing descriptor. */
-  int enumerable = zxv_truth(zxv_method1(zxv_keys(self), "includes", name));
+  int enumerable = zxv_index(zxv_own_keys(self), name, 0) >= 0;
   if (!zxv_truth(zxv_delete_property(self, name))) {
     return np_readonly_attribute(name, args);
   }
   if (!enumerable) {
     py_throw_val(
         "AttributeError",
-        zxv_method1(zxv_list(zxv_string("'numpy.ndarray' object has no attribute '"),
-                             name, zxv_string("'")),
-                    "join", zxv_string("")));
+        zxv_join_items(zxv_list(zxv_string("'numpy.ndarray' object has no attribute '"),
+                                name, zxv_string("'")),
+                       zxv_string("")));
   }
   return zxv_null();
 }

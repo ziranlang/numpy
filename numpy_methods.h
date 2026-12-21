@@ -87,10 +87,9 @@ static Value np_buffer(Value buffer, Value type, int count, int offset) {
 static Value np_io_method(Value arr, Value op, Value args);
 
 static Value np_method(Value ctx, Value args) {
-  Value a = zx_get(ctx, 0), op = zx_get(ctx, 1),
-        all = zx_method(zx_list(a), "concat", args), s = np_dims(a),
-        data = zx_get(a, "_data"), name = np_dtype_name(a), x = zx_get(args, 0),
-        y = zx_get(args, 1);
+  Value a = zx_get(ctx, 0), op = zx_get(ctx, 1), all = py_list_concat(zx_list(a), args),
+        s = np_dims(a), data = zx_get(a, "_data"), name = np_dtype_name(a),
+        x = zx_get(args, 0), y = zx_get(args, 1);
   int rank = zx_length(s), n = zx_length(data);
   if (zx_equal(op, "dump") || zx_equal(op, "dumps") || zx_equal(op, "tofile")) {
     return np_io_method(a, op, args);
@@ -150,7 +149,7 @@ static Value np_method(Value ctx, Value args) {
     int rows = np_dim(s, 0), cols = np_dim(s, 1), k = py_absent(x) ? 0 : zx_number(x);
     Value diag = zx_array();
     for (int i = k < 0 ? -k : 0; i < rows && i + k < cols; i++) {
-      zx_method(diag, "push", zx_get(data, i * cols + i + k));
+      zxv_append(diag, zx_get(data, i * cols + i + k));
     }
     return zx_equal(op, "trace") ? np_reduce_axis(zx("sum"), zx_list(diag))
                                  : np_vector(diag);
@@ -256,7 +255,7 @@ static Value np_method(Value ctx, Value args) {
       py_throw("ValueError", "cannot resize a view");
     }
     if (size < n) {
-      zx_method(data, "splice", size, n - size);
+      zxv_splice(data, size, n - size, zx_undefined());
     }
     for (int i = n; i < size; i++) {
       zx_set(data, i, 0);

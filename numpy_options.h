@@ -88,9 +88,8 @@ static Value np_options(Value op, Value args) {
     for (int i = 0; i < 4; i++) {
       Value mode = py_arg(args, n, i + 1, kw, keys[i], all);
       if (!py_absent(mode)) {
-        if (!zx_truth(
-                zx_method(zx_list("ignore", "warn", "raise", "call", "print", "log"),
-                          "includes", mode))) {
+        if (zxv_index(zx_list("ignore", "warn", "raise", "call", "print", "log"), mode,
+                      0) < 0) {
           py_throw("ValueError", "invalid floating point error mode");
         }
         zx_set(next, keys[i], mode);
@@ -140,8 +139,7 @@ static Value np_base(double value, int radix, int padding, int binary, int width
     py_throw("ValueError", "insufficient width");
   }
   int count = binary ? (width > len ? width - len : 0) : padding;
-  return zx_join(neg ? "-" : "", zx_method(zx("0"), "repeat", count > 0 ? count : 0),
-                 buf + end);
+  return zx_join(neg ? "-" : "", zxv_repeat(zx("0"), count > 0 ? count : 0), buf + end);
 }
 
 static Value np_float_text(double x, int precision, int scientific) {
@@ -152,12 +150,20 @@ static Value np_float_text(double x, int precision, int scientific) {
   if (precision > 100 || precision < 0) {
     py_throw("ValueError", "invalid precision");
   }
-  int exp = scientific && x ? floor(log10(fabs(x))) : 0;
-  double mantissa = exp ? x / pow(10, exp) : x;
-  Value dec = zx_method(zx(mantissa), "toFixed", precision);
-  if (scientific && fabs(zx_number(dec)) >= 10) {
-    exp++;
-    dec = zx_method(zx(mantissa / 10), "toFixed", precision);
+  /* Exact decimal digits rounded once, ties to even; zero takes no sign. */
+  int exp = 0;
+  Value dec;
+  if (scientific) {
+    char digits[ZIRAN_EXACT_DIGITS];
+    int count = np_round_digits(fabs(x), precision + 1, digits, &exp);
+    dec = np_mantissa_text(digits, count, precision);
+    if (x < 0) {
+      dec = zx_join("-", dec);
+    }
+  } else {
+    char text[512];
+    snprintf(text, sizeof text, "%.*f", precision, x == 0 ? 0.0 : x);
+    dec = zx(text);
   }
   int end = zx_length(dec);
   if (precision) {
@@ -165,12 +171,13 @@ static Value np_float_text(double x, int precision, int scientific) {
       end--;
     }
   }
-  Value prefix = zx_method(dec, "slice", 0, end);
+  Value prefix = zxv_units(dec, 0, end);
   if (!scientific) {
     return prefix;
   }
-  return zx_join(prefix, exp < 0 ? "e-" : "e+", abs(exp) < 10 ? "0" : "",
-                 zx_text(zx(abs(exp))));
+  char exponent[16];
+  snprintf(exponent, sizeof exponent, "e%c%02d", exp < 0 ? '-' : '+', abs(exp));
+  return zx_join(prefix, exponent);
 }
 
 static Value np_render(Value data, Value dims, int depth, int *pos, int repr,
@@ -190,8 +197,8 @@ static Value np_render(Value data, Value dims, int depth, int *pos, int repr,
   Value join = depth + 1 == zx_length(dims)
                    ? sep
                    : zx_join(repr ? ",\n" : "\n",
-                             zx_method(zx(" "), "repeat", depth + 1 + (repr ? 6 : 0)));
-  return zx_join("[", zx_method(parts, "join", join), "]");
+                             zxv_repeat(zx(" "), depth + 1 + (repr ? 6 : 0)));
+  return zx_join("[", py_join(join, parts), "]");
 }
 
 static Value np_format(Value op, Value args) {
@@ -206,7 +213,7 @@ static Value np_format(Value op, Value args) {
     return np_base(zx_number(x), zx_number(py_arg(args, n, 1, kw, "base", zx(2))),
                    zx_number(py_arg(args, n, 2, kw, "padding", zx(0))), 0, 0);
   }
-  if (zx_truth(zx_method(op, "startsWith", "format_float"))) {
+  if (zxv_starts_with(op, zx("format_float"))) {
     return np_float_text(zx_number(x),
                          zx_number(py_arg(args, n, 1, kw, "precision", zx(15))),
                          zx_equal(op, "format_float_scientific"));

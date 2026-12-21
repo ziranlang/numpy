@@ -166,7 +166,10 @@ static Value nio_memmap(Value unused, Value args) {
                zx_bool(0));
   zx_set(map, "close", zxv_bind(nio_map_close, map));
   zx_set(map, "flush", zxv_bind(nio_map_flush, map));
-  Value data = zx_props("length", count);
+  Value data = zx_array();
+  for (int i = 0; i < count; i++) {
+    zxv_append(data, zx_null());
+  }
   for (int i = 0; i < count; i++) {
     Value access = zxv_bind(
         nio_access, zx_list(map, offset + nio_order(i, shape, fortran) * width));

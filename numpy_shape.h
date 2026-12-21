@@ -68,8 +68,7 @@ static Value np_permute(Value a, Value axes) {
 
 static Value np_bcast_to(Value a, Value shape) {
   Value s = np_dims(a);
-  if (!zx_equal(zx_method(np_broadcast_shape(s, shape), "join", ","),
-                zx_method(shape, "join", ","))) {
+  if (!np_same_shape(np_broadcast_shape(s, shape), shape)) {
     py_throw("ValueError", "cannot broadcast to requested shape");
   }
   Value data = zx_array();
@@ -127,7 +126,7 @@ static Value np_layout(Value op, Value args) {
     }
     return np_make(out, dims, dtype);
   }
-  if (zx_truth(zx_method(op, "startsWith", "atleast_"))) {
+  if (zxv_starts_with(op, zx("atleast_"))) {
     return np_atleast(a, zx_char_code(op, 8) - '0');
   }
   if (zx_equal(op, "expand_dims")) {
@@ -141,14 +140,16 @@ static Value np_layout(Value op, Value args) {
         py_throw("ValueError", "cannot squeeze axis with size other than one");
       }
       if (np_dim(s, i) != 1 || (axis != -1 && axis != i)) {
-        zx_method(dims, "push", zx_get(s, i));
+        zxv_append(dims, zx_get(s, i));
       }
     }
     return np_view_shape(a, dims);
   }
   if (zx_equal(op, "transpose") || zx_equal(op, "permute_dims")) {
     Value axes = py_arg(args, argc, 1, kw, "axes", zx_null());
-    return np_permute(a, py_absent(axes) ? zx_method(np_range(rank), "reverse") : axes);
+    Value reversed = np_range(rank);
+    py_list_reverse(reversed);
+    return np_permute(a, py_absent(axes) ? reversed : axes);
   }
   if (zx_equal(op, "swapaxes") || zx_equal(op, "moveaxis") ||
       zx_equal(op, "rollaxis")) {

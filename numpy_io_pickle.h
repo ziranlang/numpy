@@ -164,7 +164,7 @@ static Value nio_pickled_array(Value input, int read) {
   nio_literal(p, "cnumpy\ndtype\n");
   nio_memo(p);
   Value descr = read ? zx("") : nio_descriptor(nio_name(input));
-  Value code = nio_text(nio_pstring(p, nio_utf8(zx_method(descr, "slice", 1))));
+  Value code = nio_text(nio_pstring(p, nio_utf8(zxv_units_after(descr, 1))));
   nio_opcode(p, 137);
   nio_opcode(p, 136);
   nio_opcode(p, 135);
@@ -175,7 +175,7 @@ static Value nio_pickled_array(Value input, int read) {
   if (nio_pint(p, 3) != 3) {
     nio_bad_pickle();
   }
-  Value order = nio_text(nio_pstring(p, nio_utf8(zx_method(descr, "slice", 0, 1))));
+  Value order = nio_text(nio_pstring(p, nio_utf8(zxv_units(descr, 0, 1))));
   nio_literal(p, "NNN");
   if (nio_pint(p, -1) != -1 || nio_pint(p, -1) != -1 || nio_pint(p, 0) != 0) {
     nio_bad_pickle();

@@ -10,14 +10,28 @@ static int nio_digit(int c) {
 }
 
 static Value nio_repeat(const char *s, int count) {
-  return zx_method(zx(s), "repeat", count);
+  return zxv_repeat(zx(s), count);
+}
+
+/* Whether PART occurs in LINE exactly at AT. */
+static int nio_starts_at(Value line, Value part, int at) {
+  int width = zx_length(part);
+  if (at + width > zx_length(line)) {
+    return 0;
+  }
+  for (int k = 0; k < width; k++) {
+    if (zx_char_code(line, at + k) != zx_char_code(part, k)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static Value nio_format_scalar(Value v, Value fmt) {
   if (zx_equal(fmt, "%s")) {
     return zx_text(v);
   }
-  int first = zx_number(zx_method(fmt, "indexOf", "%"));
+  int first = (int)zxv_find(fmt, zx("%"), 0);
   if (first < 0) {
     py_throw("ValueError", "format needs a conversion");
   }
@@ -69,30 +83,35 @@ static Value nio_format_scalar(Value v, Value fmt) {
   } else if (!isfinite(x)) {
     digits = zx(isnan(x) ? "nan" : "inf");
   } else if (lower == 'd' || lower == 'i' || lower == 'u') {
-    digits = zx_text(trunc(m));
+    char integer[400];
+    snprintf(integer, sizeof integer, "%.0f", trunc(m));
+    digits = zx(integer);
   } else if (lower == 'x' || lower == 'o') {
-    digits = zx_method(zx(trunc(m)), "toString", lower == 'x' ? 16 : 8);
+    digits = np_radix_text(trunc(m), lower == 'x' ? 16 : 8);
   } else if (lower == 'e' || lower == 'f' || lower == 'g') {
+    /* Python's % conversions: exact digits rounded once, ties to even. */
+    char rounded[ZIRAN_EXACT_DIGITS];
     int exponent = 0;
     if (lower == 'g') {
       if (!precision) {
         precision = 1;
       }
-      Value sci = zx_method(zx(m), "toExponential", precision - 1);
-      exponent = zx_number(zx_get(zx_method(sci, "split", "e"), 1));
+      np_round_digits(m, precision, rounded, &exponent);
     }
     int use_exp =
         lower == 'e' || (lower == 'g' && (exponent < -4 || exponent >= precision));
     int places = lower == 'g' ? precision - 1 - (use_exp ? 0 : exponent) : precision;
     Value suffix = zx("");
     if (use_exp) {
-      Value parts = zx_method(zx_method(zx(m), "toExponential", places), "split", "e");
-      digits = zx_get(parts, 0);
-      int exp = zx_number(zx_get(parts, 1));
-      suffix =
-          zx_join(exp < 0 ? "e-" : "e+", abs(exp) < 10 ? "0" : "", zx_text(abs(exp)));
+      int exp, count = np_round_digits(m, places + 1, rounded, &exp);
+      digits = np_mantissa_text(rounded, count, places);
+      char text[16];
+      snprintf(text, sizeof text, "e%c%02d", exp < 0 ? '-' : '+', abs(exp));
+      suffix = zx(text);
     } else {
-      digits = zx_method(zx(m), "toFixed", places);
+      char text[512];
+      snprintf(text, sizeof text, "%.*f", places, m);
+      digits = zx(text);
     }
     if (lower == 'g' && !alternate && places) {
       int end = zx_length(digits);
@@ -102,7 +121,7 @@ static Value nio_format_scalar(Value v, Value fmt) {
       if (end > 0 && zx_char_code(digits, end - 1) == '.') {
         end--;
       }
-      digits = zx_method(digits, "slice", 0, end);
+      digits = zxv_units(digits, 0, end);
     }
     if (!places && alternate) {
       digits = zx_join(digits, ".");
@@ -112,13 +131,13 @@ static Value nio_format_scalar(Value v, Value fmt) {
     py_throw("ValueError", "unsupported number format");
   }
   if (c != lower) {
-    digits = zx_method(digits, "toUpperCase");
+    digits = py_upper(digits);
   }
   int pad = width - zx_length(sign) - zx_length(digits);
   Value padding = pad > 0 ? nio_repeat(zero && !left ? "0" : " ", pad) : zx("");
-  return zx_join(zx_method(fmt, "slice", 0, first), !zero && !left ? padding : zx(""),
-                 sign, zero && !left ? padding : zx(""), digits,
-                 left ? padding : zx(""), zx_method(fmt, "slice", i));
+  return zx_join(zxv_units(fmt, 0, first), !zero && !left ? padding : zx(""), sign,
+                 zero && !left ? padding : zx(""), digits, left ? padding : zx(""),
+                 zxv_units_after(fmt, i));
 }
 
 static Value nio_tofile(Value arr, Value args) {
@@ -135,19 +154,19 @@ static Value nio_tofile(Value arr, Value args) {
     Value x = zx_get(data, i), s = nio_format_scalar(x, fmt);
     if (zx_equal(fmt, "%s") && np_kind(np_dtype_name(arr)) == 'f' &&
         isfinite(zx_number(x)) && trunc(zx_number(x)) == zx_number(x) &&
-        !zx_truth(zx_method(s, "includes", "e"))) {
+        zxv_find(s, zx("e"), 0) < 0) {
       s = zx_join(s, ".0");
     }
     zx_set(parts, i, s);
   }
-  return nio_write(file, zx_method(parts, "join", sep), NULL, 1);
+  return nio_write(file, py_join(sep, parts), NULL, 1);
 }
 
 static void nio_comment(Value lines, Value value, Value comments) {
   if (!zx_length(value)) {
     return;
   }
-  Value parts = zx_method(value, "split", "\n");
+  Value parts = py_split(value, zx("\n"));
   for (int i = 0; i < zx_length(parts); i++) {
     zx_set(lines, zx_length(lines), zx_join(comments, zx_get(parts, i)));
   }
@@ -189,13 +208,12 @@ static Value nio_savetxt(Value unused, Value args) {
         zx_set(parts, j, nio_format_scalar(v, format));
       }
     }
-    zx_set(lines, zx_length(lines), zx_method(parts, "join", sep));
+    zx_set(lines, zx_length(lines), py_join(sep, parts));
   }
   nio_comment(lines, footer, comments);
   return nio_write(
-      file,
-      zx_length(lines) ? zx_join(zx_method(lines, "join", newline), newline) : zx(""),
-      NULL, 1);
+      file, zx_length(lines) ? zx_join(py_join(newline, lines), newline) : zx(""), NULL,
+      1);
 }
 
 /* Preserve empty delimited fields. With a whitespace separator each run
@@ -203,13 +221,13 @@ static Value nio_savetxt(Value unused, Value args) {
 static Value nio_split(Value line, Value sep, Value quote, Value comments) {
   Value fields = zx_array();
   int n = zx_length(line),
-      space = py_absent(sep) || !zx_length(sep) || !zx_length(zx_method(sep, "trim"));
+      space = py_absent(sep) || !zx_length(sep) || !zx_length(py_strip(sep));
   int q = py_absent(quote) ? -1 : zx_char_code(quote, 0), inside = 0, at = 0, i = 0;
   Value pieces = zx_array();
   while (i < n) {
     int c = zx_char_code(line, i);
     if (c == q) {
-      zx_set(pieces, zx_length(pieces), zx_method(line, "slice", at, i));
+      zx_set(pieces, zx_length(pieces), zxv_units(line, at, i - at));
       if (inside && zx_char_code(line, i + 1) == q) {
         zx_set(pieces, zx_length(pieces), quote);
         i++;
@@ -220,15 +238,13 @@ static Value nio_split(Value line, Value sep, Value quote, Value comments) {
       continue;
     }
     if (!inside && !py_absent(comments) && zx_length(comments) &&
-        zx_truth(zx_method(line, "startsWith", comments, i))) {
+        nio_starts_at(line, comments, i)) {
       break;
     }
-    if (!inside &&
-        (space ? nio_space(c) : zx_truth(zx_method(line, "startsWith", sep, i)))) {
+    if (!inside && (space ? nio_space(c) : nio_starts_at(line, sep, i))) {
       if (!space || at < i || zx_length(pieces)) {
-        zx_set(pieces, zx_length(pieces), zx_method(line, "slice", at, i));
-        zx_set(fields, zx_length(fields),
-               zx_method(zx_method(pieces, "join", ""), "trim"));
+        zx_set(pieces, zx_length(pieces), zxv_units(line, at, i - at));
+        zx_set(fields, zx_length(fields), py_strip(py_join(zx(""), pieces)));
         pieces = zx_array();
       }
       i += space ? 1 : (int)zx_length(sep);
@@ -241,8 +257,8 @@ static Value nio_split(Value line, Value sep, Value quote, Value comments) {
     py_throw("ValueError", "unclosed quoted field");
   }
   if (i > at || zx_length(pieces) || (!space && zx_length(fields))) {
-    zx_set(pieces, zx_length(pieces), zx_method(line, "slice", at, i));
-    Value last = zx_method(zx_method(pieces, "join", ""), "trim");
+    zx_set(pieces, zx_length(pieces), zxv_units(line, at, i - at));
+    Value last = py_strip(py_join(zx(""), pieces));
     if (zx_length(last) || zx_length(fields)) {
       zx_set(fields, zx_length(fields), last);
     }
@@ -257,7 +273,7 @@ static Value nio_parse_number(Value s, Value name, int loose) {
   if (zx_equal(name, "bytes")) {
     return nio_utf8(s);
   }
-  Value text = zx_method(s, "toLowerCase");
+  Value text = py_lower(s);
   if (zx_equal(text, "true") || zx_equal(text, "false")) {
     return np_cast_one(name, zx_bool(zx_equal(text, "true")));
   }
@@ -339,12 +355,12 @@ static Value nio_loadtxt(Value general, Value args) {
     cols = zx_list(cols);
   }
   if (zxv_is_string(cols)) {
-    cols = zx_method(cols, "split", ",");
+    cols = py_split(cols, zx(","));
   }
   if (zxv_is_string(missing)) {
-    missing = zx_method(missing, "split", ",");
+    missing = py_split(missing, zx(","));
   }
-  Value lines = zx_method(nio_read(file, 0, -1, 1), "split", "\n"), rows = zx_array();
+  Value lines = py_split(nio_read(file, 0, -1, 1), zx("\n")), rows = zx_array();
   int width = -1;
   for (int i = skip; i < zx_length(lines) && zx_length(rows) < max; i++) {
     Value fields = nio_split(zx_get(lines, i), sep, quote, comments);
@@ -383,9 +399,8 @@ static Value nio_loadtxt(Value general, Value args) {
       if (!py_absent(conv) && !zx_equal(zxv_typeof(conv), "function")) {
         conv = py_is_map(conv) ? zx_method(conv, "get", col) : zx_get(conv, col);
       }
-      int absent =
-          !zx_length(token) ||
-          (!py_absent(missing) && zx_number(zx_method(missing, "indexOf", token)) >= 0);
+      int absent = !zx_length(token) ||
+                   (!py_absent(missing) && zxv_index(missing, token, 0) >= 0);
       if (gen && absent) {
         v = zxv_is_array(fill) ? zx_get(fill, j) : fill;
         if (py_absent(v)) {
@@ -414,7 +429,7 @@ static Value nio_record_get(Value self, Value args) {
   }
   Value names = zx_get(zx_get(self, "dtype"), "names"), items = zx_get(self, "_data"),
         data = zx_array();
-  int col = zx_number(zx_method(names, "indexOf", key));
+  int col = (int)zxv_index(names, key, 0);
   if (col < 0) {
     py_throw("ValueError", "unknown field name");
   }
@@ -432,7 +447,7 @@ static Value nio_fromregex(Value unused, Value args) {
   Value file = py_require_arg(args, n, 0, kw, "file"),
         pattern = py_require_arg(args, n, 1, kw, "regexp"),
         type = py_require_arg(args, n, 2, kw, "dtype");
-  Value fields = zxv_is_string(type) ? zx_method(type, "split", ",") : type;
+  Value fields = zxv_is_string(type) ? py_split(type, zx(",")) : type;
   if (!zxv_is_array(fields) || !zx_length(fields) ||
       (zxv_is_string(type) && zx_length(fields) < 2)) {
     py_throw("TypeError", "fromregex requires a structured dtype");
@@ -441,15 +456,14 @@ static Value nio_fromregex(Value unused, Value args) {
   int size = 0;
   for (int j = 0; j < zx_length(fields); j++) {
     Value field = zx_get(fields, j),
-          name = zxv_is_array(field) ? zx_get(field, 0) : zx_join("f", zx_text(j));
-    Value spec = zxv_is_array(field) ? zx_get(field, 1) : zx_method(field, "trim");
+          name = zxv_is_array(field) ? zx_get(field, 0) : zx_join("f", np_int_text(j));
+    Value spec = zxv_is_array(field) ? zx_get(field, 1) : py_strip(field);
     Value dtype;
     if (zxv_is_string(spec) &&
         (zx_char_code(spec, 0) == 'U' || zx_char_code(spec, 0) == 'S')) {
       int unicode = zx_char_code(spec, 0) == 'U';
       dtype = zx(unicode ? "str" : "bytes");
-      size =
-          nio_add(size, nio_mul(unicode ? 4 : 1, nio_int(zx_method(spec, "slice", 1))));
+      size = nio_add(size, nio_mul(unicode ? 4 : 1, nio_int(zxv_units_after(spec, 1))));
     } else {
       dtype = nio_name(spec);
       size = nio_add(size, np_dtype_bytes(dtype));

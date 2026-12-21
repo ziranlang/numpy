@@ -110,7 +110,7 @@ static Value np_numeric(Value op, Value args) {
   int argc = py_split_args(args, &kw);
   Value x = zx_get(args, 0), y = py_arg(args, argc, 1, kw, "dtype", zx_null()),
         out = zx_array();
-  if (zx_truth(zx_method(op, "startsWith", "histogram"))) {
+  if (zxv_starts_with(op, zx("histogram"))) {
     return np_histogram(op, args);
   }
   if (zx_equal(op, "frombuffer")) {
@@ -179,11 +179,11 @@ static Value np_numeric(Value op, Value args) {
   if (zx_equal(op, "fromstring")) {
     int count = zx_number(py_arg(args, argc, 2, kw, "count", zx(-1)));
     Value sep = py_arg(args, argc, 3, kw, "sep", zx(" "));
-    Value src = zx_method(zx_method(x, "trim"), "split", sep);
+    Value src = py_split(py_strip(x), sep);
     int j = 0;
     for (int i = 0; i < zx_length(src) && (count < 0 || j < count); i++) {
       Value v = zx_get(src, i);
-      v = zx_method(v, "trim");
+      v = py_strip(v);
       if (!zx_length(v)) {
         continue;
       }
@@ -335,10 +335,10 @@ static Value np_numeric(Value op, Value args) {
     if (ediff) {
       Value begin = py_arg(args, argc, 2, kw, "to_begin", zx_null());
       if (!py_absent(begin)) {
-        data = zx_method(np_flat(begin), "concat", data);
+        data = py_list_concat(np_flat(begin), data);
       }
       if (!py_absent(y)) {
-        data = zx_method(data, "concat", np_flat(y));
+        data = py_list_concat(data, np_flat(y));
       }
       return np_vector(data);
     }

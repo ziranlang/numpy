@@ -80,7 +80,7 @@ static Value nio_text(Value bytes) {
 static Value nio_read(Value file, int offset, int count, int text) {
   Value path = nio_path(file);
   if (text && zxv_is_array(file)) {
-    return zx_method(file, "join", "\n");
+    return py_join(zx("\n"), file);
   }
   int own = zxv_is_string(path);
   Value f = own ? nio_open(path, "rb") : file;
@@ -91,7 +91,7 @@ static Value nio_read(Value file, int offset, int count, int text) {
   if (own) {
     zx_method(f, "close");
   }
-  if (text && own && zx_truth(zx_method(path, "endsWith", ".gz"))) {
+  if (text && own && zxv_ends_with(path, zx(".gz"))) {
     bytes = zx_call(zxv_import("ziran/python-compression/gzip.c", "decompress"), bytes);
   }
   return text ? nio_text(bytes) : bytes;
@@ -100,10 +100,10 @@ static Value nio_read(Value file, int offset, int count, int text) {
 static Value nio_write(Value file, Value content, const char *ext, int text) {
   Value path = nio_path(file);
   int own = zxv_is_string(path);
-  if (own && ext && !zx_truth(zx_method(path, "endsWith", ext))) {
+  if (own && ext && !zxv_ends_with(path, zx(ext))) {
     path = zx_join(path, ext);
   }
-  int gzip = text && own && zx_truth(zx_method(path, "endsWith", ".gz"));
+  int gzip = text && own && zxv_ends_with(path, zx(".gz"));
   if (gzip) {
     content = zx_call(zxv_import("ziran/python-compression/gzip.c", "compress"),
                       nio_utf8(content));
@@ -111,7 +111,7 @@ static Value nio_write(Value file, Value content, const char *ext, int text) {
   Value f = own ? nio_open(path, text && !gzip ? "w" : "wb") : file;
   Value mode = zx_get(f, "mode");
   if (!own && text &&
-      ((zxv_is_string(mode) && zx_truth(zx_method(mode, "includes", "b"))) ||
+      ((zxv_is_string(mode) && zxv_find(mode, zx("b"), 0) >= 0) ||
        zx_truth(zx_get(f, "$binary")))) {
     content = nio_utf8(content);
   }
@@ -162,7 +162,7 @@ static Value nio_name(Value type) {
   if (zxv_is_string(type)) {
     int c = zx_char_code(type, 0);
     if (c == '<' || c == '>' || c == '=' || c == '|') {
-      type = zx_method(type, "slice", 1);
+      type = zxv_units_after(type, 1);
     }
     if (zx_equal(type, "b1") || zx_equal(type, "?")) {
       return zx("bool");
@@ -292,15 +292,14 @@ static Value np_io_method(Value arr, Value op, Value args) {
 }
 
 #define NP_IO_EXPORTS()                                                                \
-  zxv_export(                                                                          \
-      "save", zxv_bind(nio_save, zx_null())); \
-  zxv_export("load", zxv_bind(nio_load, zx_null()));                                    \
-  zxv_export("savez", zxv_bind(nio_savez, zx(0)));                                   \
-  zxv_export("savez_compressed", zxv_bind(nio_savez, zx(1)));                                   \
-  zxv_export("savetxt", zxv_bind(nio_savetxt, zx_null()));                                                       \
-  zxv_export("loadtxt", zxv_bind(nio_loadtxt, zx(0)));                                   \
-  zxv_export("genfromtxt", zxv_bind(nio_loadtxt, zx(1)));                                   \
-  zxv_export("fromfile", zxv_bind(nio_fromfile, zx_null()));                                                        \
-  zxv_export("fromregex", zxv_bind(nio_fromregex, zx_null()));        \
+  zxv_export("save", zxv_bind(nio_save, zx_null()));                                   \
+  zxv_export("load", zxv_bind(nio_load, zx_null()));                                   \
+  zxv_export("savez", zxv_bind(nio_savez, zx(0)));                                     \
+  zxv_export("savez_compressed", zxv_bind(nio_savez, zx(1)));                          \
+  zxv_export("savetxt", zxv_bind(nio_savetxt, zx_null()));                             \
+  zxv_export("loadtxt", zxv_bind(nio_loadtxt, zx(0)));                                 \
+  zxv_export("genfromtxt", zxv_bind(nio_loadtxt, zx(1)));                              \
+  zxv_export("fromfile", zxv_bind(nio_fromfile, zx_null()));                           \
+  zxv_export("fromregex", zxv_bind(nio_fromregex, zx_null()));                         \
   zxv_export("memmap", zxv_bind(nio_memmap, zx_null()))
 #endif

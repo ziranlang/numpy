@@ -10,7 +10,8 @@
     "ziran/python-compression": "87b356c4e0b18f375f3cc2dd4d03c765ae4a242d",
     "ziran/python-re": "4ca535daf1ea47d5b9ba5e69519e89a43f107fe7",
     "ziran/statistics": "386cf82d5414a7530ddb270b80633f49b4b0a0a6",
-    "ziran/time": "065b766d317618bfd9526eedb4aaed79050a38ab"
+    "ziran/time": "065b766d317618bfd9526eedb4aaed79050a38ab",
+    "ziran/text": "d07db29b1343f3fdb69b26e3ead0d6d5de33a12b"
   },
   "entries": {
     "numpy": {
