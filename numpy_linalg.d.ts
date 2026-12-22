@@ -53,7 +53,7 @@ export declare function cond(...args: any[]): any;
 
 export declare function cholesky(...args: any[]): any;
 
-export const LinAlgError: any;
+export declare const LinAlgError: any;
 
 export declare function solve(...args: any[]): any;
 

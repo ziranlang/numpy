@@ -27,11 +27,11 @@ export declare function asarray(...args: any[]): any;
 
 export declare function array(...args: any[]): any;
 
-export const nan: number;
-export const inf: number;
-export const e: number;
-export const pi: number;
-export const fft: any;
+export declare const nan: number;
+export declare const inf: number;
+export declare const e: number;
+export declare const pi: number;
+export declare const fft: any;
 
 export declare function gradient(...args: any[]): any;
 
@@ -57,7 +57,7 @@ export declare function blackman(...args: any[]): any;
 
 export declare function bartlett(...args: any[]): any;
 
-export const linalg: any;
+export declare const linalg: any;
 
 export declare function vecdot(...args: any[]): any;
 
@@ -103,8 +103,8 @@ export declare function inner(...args: any[]): any;
 
 export declare function dot(...args: any[]): any;
 
-export const exceptions: any;
-export const emath: any;
+export declare const exceptions: any;
+export declare const emath: any;
 
 export declare function nested_iters(...args: any[]): any;
 
@@ -112,7 +112,7 @@ export declare function nditer(...args: any[]): any;
 
 export declare function ndindex(...args: any[]): any;
 
-export const flatiter: any;
+export declare const flatiter: any;
 
 export declare function ndenumerate(...args: any[]): any;
 
@@ -462,14 +462,14 @@ export declare function asanyarray(...args: any[]): any;
 
 export declare function astype(...args: any[]): any;
 
-export const typecodes: any;
-export const sctypeDict: any;
-export const ScalarType: any;
-export const euler_gamma: number;
-export const little_endian: boolean;
-export const newaxis: any;
-export const False_: boolean;
-export const True_: boolean;
+export declare const typecodes: any;
+export declare const sctypeDict: any;
+export declare const ScalarType: any;
+export declare const euler_gamma: number;
+export declare const little_endian: boolean;
+export declare const newaxis: any;
+export declare const False_: boolean;
+export declare const True_: boolean;
 
 export declare function iscomplexobj(...args: any[]): any;
 
@@ -503,59 +503,59 @@ export declare function issubdtype(...args: any[]): any;
 
 export declare function dtype(...args: any[]): any;
 
-export const number: any;
-export const generic: any;
-export const character: any;
-export const flexible: any;
-export const complexfloating: any;
-export const floating: any;
-export const inexact: any;
-export const signedinteger: any;
-export const unsignedinteger: any;
-export const integer: any;
+export declare const number: any;
+export declare const generic: any;
+export declare const character: any;
+export declare const flexible: any;
+export declare const complexfloating: any;
+export declare const floating: any;
+export declare const inexact: any;
+export declare const signedinteger: any;
+export declare const unsignedinteger: any;
+export declare const integer: any;
 declare const _kw_void: any;
 export { _kw_void as void };
-export const str_: any;
-export const bytes_: any;
-export const object_: any;
-export const clongdouble: any;
-export const complex256: any;
-export const cdouble: any;
-export const complex128: any;
-export const complex64: any;
-export const csingle: any;
-export const longdouble: any;
-export const float128: any;
-export const float64: any;
-export const double: any;
-export const float32: any;
-export const single: any;
-export const half: any;
-export const float16: any;
-export const uintp: any;
-export const ulonglong: any;
-export const ulong: any;
-export const uint: any;
-export const uint64: any;
-export const uintc: any;
-export const uint32: any;
-export const ushort: any;
-export const uint16: any;
-export const ubyte: any;
-export const uint8: any;
-export const intp: any;
-export const longlong: any;
-export const long: any;
-export const int_: any;
-export const int64: any;
-export const intc: any;
-export const int32: any;
-export const short: any;
-export const int16: any;
-export const byte: any;
-export const int8: any;
-export const bool_: any;
-export const bool: any;
+export declare const str_: any;
+export declare const bytes_: any;
+export declare const object_: any;
+export declare const clongdouble: any;
+export declare const complex256: any;
+export declare const cdouble: any;
+export declare const complex128: any;
+export declare const complex64: any;
+export declare const csingle: any;
+export declare const longdouble: any;
+export declare const float128: any;
+export declare const float64: any;
+export declare const double: any;
+export declare const float32: any;
+export declare const single: any;
+export declare const half: any;
+export declare const float16: any;
+export declare const uintp: any;
+export declare const ulonglong: any;
+export declare const ulong: any;
+export declare const uint: any;
+export declare const uint64: any;
+export declare const uintc: any;
+export declare const uint32: any;
+export declare const ushort: any;
+export declare const uint16: any;
+export declare const ubyte: any;
+export declare const uint8: any;
+export declare const intp: any;
+export declare const longlong: any;
+export declare const long: any;
+export declare const int_: any;
+export declare const int64: any;
+export declare const intc: any;
+export declare const int32: any;
+export declare const short: any;
+export declare const int16: any;
+export declare const byte: any;
+export declare const int8: any;
+export declare const bool_: any;
+export declare const bool: any;
 
 export declare function divmod(...args: any[]): any;
 
@@ -565,82 +565,82 @@ export declare function modf(...args: any[]): any;
 
 export declare function isclose(...args: any[]): any;
 
-export const logical_xor: any;
-export const logical_or: any;
-export const logical_and: any;
-export const not_equal: any;
-export const equal: any;
-export const greater_equal: any;
-export const greater: any;
-export const less_equal: any;
-export const less: any;
-export const bitwise_right_shift: any;
-export const right_shift: any;
-export const bitwise_left_shift: any;
-export const left_shift: any;
-export const bitwise_or: any;
-export const bitwise_xor: any;
-export const bitwise_and: any;
-export const lcm: any;
-export const gcd: any;
-export const logaddexp2: any;
-export const logaddexp: any;
-export const nextafter: any;
-export const ldexp: any;
-export const heaviside: any;
-export const fmax: any;
-export const fmin: any;
-export const maximum: any;
-export const minimum: any;
-export const hypot: any;
-export const copysign: any;
-export const atan2: any;
-export const arctan2: any;
-export const fmod: any;
-export const remainder: any;
-export const mod: any;
-export const floor_divide: any;
-export const true_divide: any;
-export const divide: any;
-export const float_power: any;
-export const pow: any;
-export const power: any;
-export const multiply: any;
-export const subtract: any;
-export const add: any;
+export declare const logical_xor: any;
+export declare const logical_or: any;
+export declare const logical_and: any;
+export declare const not_equal: any;
+export declare const equal: any;
+export declare const greater_equal: any;
+export declare const greater: any;
+export declare const less_equal: any;
+export declare const less: any;
+export declare const bitwise_right_shift: any;
+export declare const right_shift: any;
+export declare const bitwise_left_shift: any;
+export declare const left_shift: any;
+export declare const bitwise_or: any;
+export declare const bitwise_xor: any;
+export declare const bitwise_and: any;
+export declare const lcm: any;
+export declare const gcd: any;
+export declare const logaddexp2: any;
+export declare const logaddexp: any;
+export declare const nextafter: any;
+export declare const ldexp: any;
+export declare const heaviside: any;
+export declare const fmax: any;
+export declare const fmin: any;
+export declare const maximum: any;
+export declare const minimum: any;
+export declare const hypot: any;
+export declare const copysign: any;
+export declare const atan2: any;
+export declare const arctan2: any;
+export declare const fmod: any;
+export declare const remainder: any;
+export declare const mod: any;
+export declare const floor_divide: any;
+export declare const true_divide: any;
+export declare const divide: any;
+export declare const float_power: any;
+export declare const pow: any;
+export declare const power: any;
+export declare const multiply: any;
+export declare const subtract: any;
+export declare const add: any;
 
 export declare function isreal(...args: any[]): any;
 
 export declare function iscomplex(...args: any[]): any;
 
-export const signbit: any;
-export const logical_not: any;
+export declare const signbit: any;
+export declare const logical_not: any;
 
 export declare function isposinf(...args: any[]): any;
 
 export declare function isneginf(...args: any[]): any;
 
-export const isnan: any;
-export const isinf: any;
-export const isfinite: any;
-export const bitwise_count: any;
-export const invert: any;
-export const bitwise_not: any;
-export const bitwise_invert: any;
+export declare const isnan: any;
+export declare const isinf: any;
+export declare const isfinite: any;
+export declare const bitwise_count: any;
+export declare const invert: any;
+export declare const bitwise_not: any;
+export declare const bitwise_invert: any;
 
 export declare function i0(...args: any[]): any;
 
 export declare function nan_to_num(...args: any[]): any;
 
-export const reciprocal: any;
+export declare const reciprocal: any;
 
 export declare function angle(...args: any[]): any;
 
-export const spacing: any;
+export declare const spacing: any;
 
 export declare function sinc(...args: any[]): any;
 
-export const sign: any;
+export declare const sign: any;
 
 export declare function fix(...args: any[]): any;
 
@@ -648,57 +648,57 @@ export declare function around(...args: any[]): any;
 
 export declare function round(...args: any[]): any;
 
-export const rint: any;
-export const radians: any;
-export const deg2rad: any;
-export const degrees: any;
-export const rad2deg: any;
+export declare const rint: any;
+export declare const radians: any;
+export declare const deg2rad: any;
+export declare const degrees: any;
+export declare const rad2deg: any;
 
 export declare function imag(...args: any[]): any;
 
-export const conjugate: any;
-export const conj: any;
+export declare const conjugate: any;
+export declare const conj: any;
 
 export declare function real_if_close(...args: any[]): any;
 
 export declare function real(...args: any[]): any;
 
-export const positive: any;
-export const negative: any;
-export const square: any;
-export const exp2: any;
-export const absolute: any;
-export const abs: any;
-export const arctanh: any;
-export const atanh: any;
-export const arccosh: any;
-export const acosh: any;
-export const arcsinh: any;
-export const asinh: any;
-export const arctan: any;
-export const atan: any;
-export const arccos: any;
-export const acos: any;
-export const arcsin: any;
-export const asin: any;
-export const cbrt: any;
-export const expm1: any;
-export const log1p: any;
-export const log10: any;
-export const log2: any;
-export const trunc: any;
-export const ceil: any;
-export const floor: any;
-export const fabs: any;
-export const tanh: any;
-export const cosh: any;
-export const sinh: any;
-export const tan: any;
-export const cos: any;
-export const sin: any;
-export const log: any;
-export const exp: any;
-export const sqrt: any;
+export declare const positive: any;
+export declare const negative: any;
+export declare const square: any;
+export declare const exp2: any;
+export declare const absolute: any;
+export declare const abs: any;
+export declare const arctanh: any;
+export declare const atanh: any;
+export declare const arccosh: any;
+export declare const acosh: any;
+export declare const arcsinh: any;
+export declare const asinh: any;
+export declare const arctan: any;
+export declare const atan: any;
+export declare const arccos: any;
+export declare const acos: any;
+export declare const arcsin: any;
+export declare const asin: any;
+export declare const cbrt: any;
+export declare const expm1: any;
+export declare const log1p: any;
+export declare const log10: any;
+export declare const log2: any;
+export declare const trunc: any;
+export declare const ceil: any;
+export declare const floor: any;
+export declare const fabs: any;
+export declare const tanh: any;
+export declare const cosh: any;
+export declare const sinh: any;
+export declare const tan: any;
+export declare const cos: any;
+export declare const sin: any;
+export declare const log: any;
+export declare const exp: any;
+export declare const sqrt: any;
 
 export declare function array_str(...args: any[]): any;
 
@@ -752,7 +752,7 @@ export declare function timedelta64(...args: any[]): any;
 
 export declare function datetime64(...args: any[]): any;
 
-export const polynomial: any;
+export declare const polynomial: any;
 
 export declare function roots(...args: any[]): any;
 
@@ -776,8 +776,8 @@ export declare function poly1d(...args: any[]): any;
 
 export declare function poly(...args: any[]): any;
 
-export const s_: any;
-export const index_exp: any;
+export declare const s_: any;
+export declare const index_exp: any;
 
 export declare function memmap(...args: any[]): any;
 
