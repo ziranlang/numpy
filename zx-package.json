@@ -6,9 +6,9 @@
   "dependencies": {
     "ziran/bytes": "0847116f626f56eb972a52086e4a75115bdd0dcc",
     "ziran/math": "37831e2b507552efdfa2994dfc528a33fc081e0b",
-    "ziran/python": "032d10a84c7d51b0f36f5eceeff85cf2ef89895d",
-    "ziran/python-compression": "4aa7c7259f07405a97caec366cc9c366ae8ab152",
-    "ziran/python-re": "69e3fe39765b94c0c795b83c535391f504736bbd",
+    "ziran/python": "42ae51886193d06c6b145764ab053d747c9cc2ff",
+    "ziran/python-compression": "ebcf1045fa2336ff073b01358085836d49c489d1",
+    "ziran/python-re": "a22691dbf04b2ef2678a49743cbb2f1113bc19ca",
     "ziran/statistics": "c8075834e97396d8e3253c1dac18571948160b53",
     "ziran/time": "0d91cd4d21edbea914e1655a2c270aff326d6be2",
     "ziran/text": "92e736823167cd8712bd6e9318696a3dc8f0a003"
