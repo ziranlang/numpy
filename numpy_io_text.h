@@ -351,7 +351,7 @@ static Value nio_loadtxt(Value general, Value args) {
   Value missing = gen ? py_arg(args, n, 7, kw, "missing_values", zx_null()) : zx_null();
   Value fill = gen ? py_arg(args, n, 8, kw, "filling_values", zx_null()) : zx_null();
   int loose = gen && zx_truth(py_arg(args, n, 19, kw, "loose", zx_bool(1)));
-  if (zxv_is_number(cols)) {
+  if (np_is_number(cols)) {
     cols = zx_list(cols);
   }
   if (zxv_is_string(cols)) {

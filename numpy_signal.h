@@ -119,8 +119,8 @@ static Value np_signal(Value op, Value args) {
                                       (np_at(xp, k) - np_at(xp, k - 1)));
       }
     }
-    return zxv_is_number(x) ? zx_get(out, 0)
-                            : np_make(out, np_dims(np_operand(x)), zx("float64"));
+    return np_is_number(x) ? zx_get(out, 0)
+                           : np_make(out, np_dims(np_operand(x)), zx("float64"));
   }
   if (zx_equal(op, "unwrap") || zx_equal(op, "gradient")) {
     Value a = np_as_array(x), s = np_dims(a), data = zx_get(a, "_data"),
@@ -202,8 +202,8 @@ static Value np_fourier(Value op, Value args) {
     for (int i = 0; i < n && i < len; i++) {
       double theta = (inv ? 2 : -2) * M_PI * k * i / n;
       Value v = zx_get(values, i);
-      double r = zxv_is_number(v) ? zx_number(v) : zx_number(zx_get(v, "real")),
-             b = zxv_is_number(v) ? 0 : zx_number(zx_get(v, "imag"));
+      double r = np_is_number(v) ? zx_number(v) : zx_number(zx_get(v, "real")),
+             b = np_is_number(v) ? 0 : zx_number(zx_get(v, "imag"));
       re += r * cos(theta) - b * sin(theta);
       im += r * sin(theta) + b * cos(theta);
     }

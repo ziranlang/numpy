@@ -62,7 +62,7 @@ static double la_at(zx_value x, int i) {
 }
 
 static int la_is_complex(zx_value x) {
-  return !zxv_is_number(x) && !py_absent(x) && !zxv_is_array(x) && !np_is_array(x) &&
+  return !np_is_number(x) && !py_absent(x) && !zxv_is_array(x) && !np_is_array(x) &&
          !py_absent(zxv_get(x, zxv_string("imag"))) &&
          !py_absent(zxv_get(x, zxv_string("real")));
 }
@@ -126,7 +126,7 @@ static int la_axis(int i, int rank) {
 }
 
 static int la_axes(zx_value x, int rank, int *out) {
-  zx_value axes = zxv_is_number(x) ? zxv_list(x) : py_to_array(x);
+  zx_value axes = np_is_number(x) ? zxv_list(np_plain(x)) : py_to_array(x);
   int count = (int)zxv_length(axes);
   if (count > rank) {
     py_throw("ValueError", "too many axes");
@@ -149,6 +149,7 @@ static void la_rank(int n) {
 }
 
 static void la_read(LaTensor *t, zx_value value) {
+  value = np_plain(value);
   if (zxv_is_number(value) || la_is_complex(value)) {
     t->rank = 0;
     t->size = 1;
@@ -393,7 +394,7 @@ static zx_value la_product_op(zx_value context, zx_value args) {
     int ax[LA_DIMS], bx[LA_DIMS], n = 0;
     if (op == LA_TENSOR) {
       zx_value axes = py_arg(args, argc, 2, kw, "axes", zxv_number(2));
-      if (zxv_is_number(axes)) {
+      if (np_is_number(axes)) {
         n = la_int(axes);
         if (n < 0 || n > la_min(na, nb)) {
           py_throw("ValueError", "invalid number of contracted axes");

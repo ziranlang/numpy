@@ -108,7 +108,8 @@ static zx_value np_callmap_infer(zx_value fn, zx_value args) {
     zxv_set(out, zxv_number((double)i),
             zxv_call1(fn, zxv_get(data, zxv_number((double)i))));
   }
-  return np_make(out, shape, zxv_string(np_infer_dtype(out)));
+  zx_value name = zxv_string(np_infer_dtype(out));
+  return np_make(np_plain_data(out), shape, name);
 }
 
 static zx_value np_callmap_object(zx_value fn, zx_value args) {
@@ -189,7 +190,8 @@ static zx_value np_apply_along_axis(zx_value mode, zx_value args) {
               zxv_get(shape, zxv_number((double)d)));
     }
   }
-  return np_make(out, py_tuple_from_array(out_shape), zxv_string(np_infer_dtype(out)));
+  zx_value name = zxv_string(np_infer_dtype(out));
+  return np_make(np_plain_data(out), py_tuple_from_array(out_shape), name);
 }
 
 static zx_value np_apply_over_axes(zx_value mode, zx_value args) {
@@ -738,8 +740,7 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
     if (zxv_is_array(dim)) {
       py_throw("TypeError", "'list' object cannot be interpreted as an integer");
     }
-    if (zxv_is_number(dim) &&
-        (!isfinite(zx_number(dim)) || floor(zx_number(dim)) != zx_number(dim))) {
+    if (py_is_float(dim)) {
       py_throw("TypeError", "'float' object cannot be interpreted as an integer");
     }
     if (!zxv_is_number(dim)) {

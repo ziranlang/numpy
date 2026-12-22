@@ -67,8 +67,8 @@ static Value np_dtype_name(Value value) {
     if (zxv_is_string(name)) {
       return name;
     }
-    if (zxv_is_number(value)) {
-      return zx(floor(zx_number(value)) == zx_number(value) ? "int64" : "float64");
+    if (np_is_number(value)) {
+      return zx(py_is_float(value) ? "float64" : "int64");
     }
     py_throw("TypeError", "expected a data type");
   }
@@ -429,6 +429,9 @@ static const char *np_infer_leaf(Value v) {
   if (zxv_equal(zxv_typeof(v), zxv_string("boolean"))) {
     return "bool";
   }
+  if (py_is_float(v)) {
+    return "float64";
+  }
   if (!py_absent(v) && !zxv_is_array(v) && !np_is_array(v) &&
       !py_absent(zxv_get(v, zxv_string("real"))) &&
       !py_absent(zxv_get(v, zxv_string("imag")))) {
@@ -492,10 +495,11 @@ static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
              "Unable to avoid copy while creating an array as requested.");
   }
   Value shape;
-  Value data = np_from_nested(obj, &shape);
+  Value data = np_read_nested(obj, &shape);
   Value name = py_absent(dtype)
                    ? (np_is_array(obj) ? np_dtype_name(obj) : zx(np_infer_dtype(data)))
                    : np_dtype_name(dtype);
+  np_plain_data(data);
   if (!py_absent(dtype)) {
     for (int i = 0; i < zx_length(data); i++) {
       zx_set(data, i, np_cast_one(name, zx_get(data, i)));

@@ -45,27 +45,27 @@ static zx_value la_namespace(void) {
 
 /* The compiler collects literal exports inside zx_module_init. */
 #define NP_LINALG_EXPORTS()                                                            \
-  zxv_export("dot", zxv_bind(la_product_op, zxv_number(LA_DOT)));                                    \
-  zxv_export("inner", zxv_bind(la_product_op, zxv_number(LA_INNER)));                                               \
-  zxv_export("outer", zxv_bind(la_product_op, zxv_number(LA_OUTER)));                                    \
-  zxv_export("kron", zxv_bind(la_kron, zxv_number(0)));     \
-  zxv_export("vdot", zxv_bind(la_product_op, zxv_number(LA_VDOT)));                                               \
-  zxv_export("matvec", zxv_bind(la_product_op, zxv_number(LA_MV)));                                             \
-  zxv_export("vecmat", zxv_bind(la_product_op, zxv_number(LA_VM)));                                             \
-  zxv_export("cross", zxv_bind(la_cross, zxv_number(0)));                                                 \
-  zxv_export("einsum", zxv_bind(la_einsum, zxv_number(0)));                                           \
-  zxv_export("einsum_path", zxv_bind(la_einsum, zxv_number(1)));                                           \
-  zxv_export("trace", zxv_bind(la_layout, zxv_number(LA_TRACE)));                                                     \
-  zxv_export("diagonal", zxv_bind(la_layout, zxv_number(LA_DIAGONAL)));      \
-  zxv_export("diag", zxv_bind(la_layout, zxv_number(LA_DIAG)));                                           \
-  zxv_export("diagflat", zxv_bind(la_layout, zxv_number(LA_FLAT)));                                           \
-  zxv_export("tri", zxv_bind(la_layout, zxv_number(LA_TRI)));               \
-  zxv_export("triu", zxv_bind(la_layout, zxv_number(LA_UPPER)));                                           \
-  zxv_export("tril", zxv_bind(la_layout, zxv_number(LA_LOWER)));                                           \
-  zxv_export("vander", zxv_bind(la_layout, zxv_number(LA_VANDER)));                     \
-  zxv_export("tensordot", zxv_bind(la_product_op, zxv_number(LA_TENSOR)));                                   \
-  zxv_export("matmul", zxv_bind(la_product_op, zxv_number(LA_MM)));                                             \
-  zxv_export("matrix_transpose", zxv_bind(la_layout, zxv_number(LA_TRANSPOSE)));                                                       \
-  zxv_export("vecdot", zxv_bind(la_product_op, zxv_number(LA_VEC)));                              \
+  zxv_export("dot", zxv_bind(la_product_op, zxv_number(LA_DOT)));                      \
+  zxv_export("inner", zxv_bind(la_product_op, zxv_number(LA_INNER)));                  \
+  zxv_export("outer", zxv_bind(la_product_op, zxv_number(LA_OUTER)));                  \
+  zxv_export("kron", zxv_bind(la_kron, zxv_number(0)));                                \
+  zxv_export("vdot", zxv_bind(la_product_op, zxv_number(LA_VDOT)));                    \
+  zxv_export("matvec", zxv_bind(la_product_op, zxv_number(LA_MV)));                    \
+  zxv_export("vecmat", zxv_bind(la_product_op, zxv_number(LA_VM)));                    \
+  zxv_export("cross", zxv_bind(la_cross, zxv_number(0)));                              \
+  zxv_export("einsum", zxv_bind(la_einsum, zxv_number(0)));                            \
+  zxv_export("einsum_path", zxv_bind(la_einsum, zxv_number(1)));                       \
+  zxv_export("trace", zxv_bind(la_layout, zxv_number(LA_TRACE)));                      \
+  zxv_export("diagonal", zxv_bind(la_layout, zxv_number(LA_DIAGONAL)));                \
+  zxv_export("diag", zxv_bind(la_layout, zxv_number(LA_DIAG)));                        \
+  zxv_export("diagflat", zxv_bind(la_layout, zxv_number(LA_FLAT)));                    \
+  zxv_export("tri", zxv_bind(la_layout, zxv_number(LA_TRI)));                          \
+  zxv_export("triu", zxv_bind(la_layout, zxv_number(LA_UPPER)));                       \
+  zxv_export("tril", zxv_bind(la_layout, zxv_number(LA_LOWER)));                       \
+  zxv_export("vander", zxv_bind(la_layout, zxv_number(LA_VANDER)));                    \
+  zxv_export("tensordot", zxv_bind(la_product_op, zxv_number(LA_TENSOR)));             \
+  zxv_export("matmul", zxv_bind(la_product_op, zxv_number(LA_MM)));                    \
+  zxv_export("matrix_transpose", zxv_bind(la_layout, zxv_number(LA_TRANSPOSE)));       \
+  zxv_export("vecdot", zxv_bind(la_product_op, zxv_number(LA_VEC)));                   \
   zxv_export("linalg", la_namespace())
 #endif

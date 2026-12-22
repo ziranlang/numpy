@@ -6,6 +6,29 @@
 #include "../python/py_common.h"
 #include "../python/py_slice.h"
 #include "../python/py_text.h"
+#include <zx.h>
+
+/* Python hands over a float as an object where it has to differ from an int. Array
+ * data holds plain numbers. */
+static int np_is_number(zx_value value) {
+  return zxv_is_number(value) || py_is_float(value);
+}
+
+static zx_value np_plain(zx_value value) {
+  return !zxv_is_number(value) && py_is_float(value) ? zxv_number(zx_number(value))
+                                                     : value;
+}
+
+static zx_value np_plain_data(zx_value data) {
+  double count = zxv_length(data);
+  for (double i = 0; i < count; i++) {
+    zx_value value = zxv_get(data, zxv_number(i));
+    if (!zxv_is_number(value) && py_is_float(value)) {
+      zxv_set(data, zxv_number(i), zxv_number(zx_number(value)));
+    }
+  }
+  return data;
+}
 
 /* Shapes and other integer lists compare item by item. */
 static int np_same_shape(zx_value a, zx_value b) {
@@ -112,8 +135,8 @@ static void np_attach(zx_value a, zx_value dtype);
 #endif
 
 static zx_value np_parse_shape(zx_value shape_arg) {
-  if (zxv_is_number(shape_arg)) {
-    return py_tuple_from_array(zxv_list(shape_arg));
+  if (np_is_number(shape_arg)) {
+    return py_tuple_from_array(zxv_list(np_plain(shape_arg)));
   }
   return py_tuple_from_array(py_to_array(shape_arg));
 }
@@ -317,7 +340,8 @@ static zx_value np_iter(zx_value self, zx_value args) {
   return py_list_iterator(rows);
 }
 
-static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
+/* The flat values as they came, so that a dtype can still tell 1.0 from 1. */
+static zx_value np_read_nested(zx_value val, zx_value *shape_out) {
   zx_value data = zxv_array();
   if (np_is_array(val)) {
     *shape_out = zxv_get(val, zxv_string("shape"));
@@ -327,7 +351,7 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
     }
     return data;
   }
-  if (zxv_is_number(val) || zxv_is_string(val) ||
+  if (np_is_number(val) || zxv_is_string(val) ||
       zxv_equal(zxv_typeof(val), zxv_string("boolean"))) {
     *shape_out = py_tuple_from_array(zxv_array());
     return zxv_list(val);
@@ -345,7 +369,7 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
     for (size_t i = 0; i < len0; i++) {
       zx_value sub_shape = zxv_undefined();
       zx_value sub_data =
-          np_from_nested(zxv_get(arr, zxv_number((double)i)), &sub_shape);
+          np_read_nested(zxv_get(arr, zxv_number((double)i)), &sub_shape);
       if (i == 0) {
         inner_shape = sub_shape;
       } else if (!np_same_shape(sub_shape, inner_shape)) {
@@ -372,6 +396,10 @@ static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
   return data;
 }
 
+static zx_value np_from_nested(zx_value val, zx_value *shape_out) {
+  return np_plain_data(np_read_nested(val, shape_out));
+}
+
 static zx_value np_as_array(zx_value v) {
   if (np_is_array(v)) {
     return v;
@@ -387,8 +415,8 @@ static zx_value np_binop(zx_value a, zx_value b, int op) {
   zx_value da = zxv_get(a, zxv_string("_data"));
   size_t na = (size_t)zxv_length(da);
   zx_value out = zxv_array();
-  if (zxv_is_number(b)) {
-    double s = zxv_as_number(b);
+  if (np_is_number(b)) {
+    double s = zx_number(b);
     for (size_t i = 0; i < na; i++) {
       double x = zxv_as_number(zxv_get(da, zxv_number((double)i)));
       double r = op == 0   ? x + s
