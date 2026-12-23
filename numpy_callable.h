@@ -423,7 +423,7 @@ static Value np_flat_state(Value context, Value args) {
 static int np_flat_index(Value index, int count) {
   Value conversion = zx_get(index, "__index__");
   if (zx_equal(zxv_typeof(conversion), "function")) {
-    index = zxv_call0(conversion);
+    index = zx_method(index, "__index__");
   }
   double number = zx_number(index);
   if (!zxv_is_number(index) || !isfinite(number) || floor(number) != number) {
@@ -1004,7 +1004,7 @@ static Value np_nested_iters(Value context, Value args) {
                                       zx_equal(zxv_typeof(axis), "function"))) {
         Value conversion = zx_get(axis, "__index__");
         if (zx_equal(zxv_typeof(conversion), "function")) {
-          axis = zxv_call0(conversion);
+          axis = zx_method(axis, "__index__");
         }
       }
       double number = zx_number(axis);
