@@ -113,7 +113,8 @@ static Value np_method(Value ctx, Value args) {
       py_throw("ValueError", "can only convert an array of size 1");
     }
     if (zx_length(args) > 1 || zxv_is_array(x)) {
-      return np_getitem(a, zx_list(zx_length(args) > 1 ? args : x));
+      return np_getitem(a,
+                        zx_list(zx_length(args) > 1 ? py_tuple_from_array(args) : x));
     }
     return np_scalar(name,
                      zx_get(data, py_absent(x) ? 0 : np_normalize(zx_number(x), n)));
