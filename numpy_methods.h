@@ -144,7 +144,8 @@ static Value np_method(Value ctx, Value args) {
              : imag ? zx(im)
                     : zx_props("real", r, "imag", -im));
     }
-    return np_make(values, s, real || imag ? zx("float64") : name);
+    Value part = zx(zx_equal(name, "complex64") ? "float32" : "float64");
+    return np_make(values, s, real || imag ? part : name);
   }
   if (zx_equal(op, "diagonal") || zx_equal(op, "trace")) {
     if (rank != 2 || zx_length(args) > 1) {

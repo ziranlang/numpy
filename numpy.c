@@ -428,11 +428,11 @@ static void zx_module_init(void) {
              np_ufun(zxv_bind(np_elementwise, zx(NP_NEGATIVE)), 1, zx_null()));
   zxv_export("positive",
              np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()));
-  zxv_export("real", zxv_bind(np_elementwise, zx(NP_POSITIVE)));
-  zxv_export("real_if_close", zxv_bind(np_elementwise, zx(NP_POSITIVE)));
-  zxv_export("conj", np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()));
+  zxv_export("real", zxv_bind(np_elementwise, zx(NP_REAL)));
+  zxv_export("real_if_close", zxv_bind(np_real_if_close, zx_null()));
+  zxv_export("conj", np_ufun(zxv_bind(np_elementwise, zx(NP_CONJUGATE)), 1, zx_null()));
   zxv_export("conjugate",
-             np_ufun(zxv_bind(np_elementwise, zx(NP_POSITIVE)), 1, zx_null()));
+             np_ufun(zxv_bind(np_elementwise, zx(NP_CONJUGATE)), 1, zx_null()));
   zxv_export("imag", zxv_bind(np_elementwise, zx(NP_IMAG)));
   zxv_export("rad2deg",
              np_ufun(zxv_bind(np_elementwise, zx(NP_RAD2DEG)), 1, zx_null()));

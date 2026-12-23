@@ -123,6 +123,7 @@ static Value np_ufunc_type(int op, Value a, Value b) {
   case NP_GCD:
   case NP_LCM:
   case NP_POSITIVE:
+  case NP_CONJUGATE:
   case NP_FLOOR:
   case NP_CEIL:
   case NP_TRUNC:
@@ -132,7 +133,8 @@ static Value np_ufunc_type(int op, Value a, Value b) {
   case NP_NAN_TO_NUM:
     return name;
   case NP_IMAG:
-    return kind == 'c' ? zx("float64") : name;
+  case NP_REAL:
+    return kind == 'c' ? zx(bytes == 8 ? "float32" : "float64") : name;
   }
   if (kind == 'f') {
     return name;
@@ -200,6 +202,12 @@ static Value np_complex_math(int op, double complex x, double complex y) {
     return zx(atan2(cimag(x), creal(x)));
   case NP_IMAG:
     return zx(cimag(x));
+  case NP_REAL:
+    return zx(creal(x));
+  case NP_POSITIVE:
+    return np_complex_value(x);
+  case NP_CONJUGATE:
+    return np_complex_value(conj(x));
   case NP_EQUAL:
     return zx_bool(creal(x) == creal(y) && cimag(x) == cimag(y));
   case NP_NOT_EQUAL:
@@ -346,4 +354,24 @@ static Value np_pair(Value mode, Value args) {
   }
   return py_tuple_from_array(
       zx_list(np_make(left, shape, type), np_make(right, shape, other)));
+}
+
+/* Complex numbers whose imaginary parts are all rounding errors become real. */
+static Value np_real_if_close(Value self, Value args) {
+  (void)self;
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value a = np_operand(py_require_arg(args, n, 0, kw, "a"));
+  double tol = zx_number(py_arg(args, n, 1, kw, "tol", zx(100)));
+  Value imag = np_elementwise(zx(NP_IMAG), zx_list(a)),
+        parts = np_is_array(imag) ? zx_get(imag, "_data") : zx_list(imag);
+  if (tol > 1) {
+    tol *= 2.220446049250313e-16;
+  }
+  for (int i = 0; i < zx_length(parts); i++) {
+    if (!(fabs(zx_number(zx_get(parts, i))) < tol)) {
+      return a;
+    }
+  }
+  return np_elementwise(zx(NP_REAL), zx_list(a));
 }

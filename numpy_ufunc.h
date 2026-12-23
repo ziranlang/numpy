@@ -142,6 +142,8 @@ enum {
   NP_NEGATIVE,
   NP_POSITIVE,
   NP_IMAG,
+  NP_REAL,
+  NP_CONJUGATE,
   NP_RAD2DEG,
   NP_DEG2RAD,
   NP_RINT,
@@ -277,6 +279,8 @@ static Value np_scalar_math(int op, double x, double y, double imag, double rtol
   case NP_NEGATIVE:
     return zx(-x);
   case NP_POSITIVE:
+  case NP_REAL:
+  case NP_CONJUGATE:
     return zx(x);
   case NP_IMAG:
     return zx(0);

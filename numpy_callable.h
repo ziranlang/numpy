@@ -1062,7 +1062,8 @@ static zx_value np_emath(zx_value mode, zx_value args) {
   size_t n = py_split_args(args, &kw);
   zx_value x = py_require_arg(args, n, 0, kw, "x");
   if (!np_is_array(x) && !zxv_is_array(x)) {
-    return np_emath_one(op, x);
+    zx_value v = np_emath_one(op, x);
+    return np_scalar(zxv_string(zxv_is_number(v) ? "float64" : "complex128"), v);
   }
   zx_value shape;
   zx_value data = np_from_nested(x, &shape);
