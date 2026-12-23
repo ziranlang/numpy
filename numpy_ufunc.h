@@ -8,7 +8,10 @@ static Value np_broadcast_shape(Value a, Value b) {
     int x = i < rank - m ? 1 : zx_number(zx_get(a, i - rank + m));
     int y = i < rank - n ? 1 : zx_number(zx_get(b, i - rank + n));
     if (x != y && x != 1 && y != 1) {
-      py_throw("ValueError", "operands could not be broadcast together");
+      py_throw_val("ValueError",
+                   zx_join("operands could not be broadcast together with shapes (",
+                           np_shape_text(a, ","), m == 1 ? ",) (" : ") (",
+                           np_shape_text(b, ","), n == 1 ? ",) " : ") "));
     }
     zx_set(dims, i, x == 1 ? y : x);
   }
@@ -34,8 +37,36 @@ static double np_even(double x) {
 }
 
 static double np_round(double x, double digits) {
-  double scale = pow(10, digits);
-  return np_even(x * scale) / scale;
+  double scale = pow(10, fabs(digits));
+  if (!isfinite(x)) {
+    return x;
+  }
+  return digits < 0 ? np_even(x / scale) * scale : np_even(x * scale) / scale;
+}
+
+/* Division down to a whole number and its rest, as NumPy rounds them. */
+static double np_remainder(double a, double b) {
+  double rest = fmod(a, b);
+  if (rest != 0 && b != 0) {
+    return (b < 0) != (rest < 0) ? rest + b : rest;
+  }
+  return b != 0 ? copysign(0, b) : rest;
+}
+
+static double np_floor_divide(double a, double b) {
+  double rest = fmod(a, b);
+  if (b == 0) {
+    return a / b;
+  }
+  double quotient = (a - rest) / b;
+  if (rest != 0 && (b < 0) != (rest < 0)) {
+    quotient--;
+  }
+  if (quotient == 0) {
+    return copysign(0, a / b);
+  }
+  double whole = floor(quotient);
+  return quotient - whole > 0.5 ? whole + 1 : whole;
 }
 
 static double np_i0(double x) {
@@ -250,9 +281,9 @@ static Value np_scalar_math(int op, double x, double y, double imag, double rtol
   case NP_IMAG:
     return zx(0);
   case NP_RAD2DEG:
-    return zx(x * 180 / M_PI);
+    return zx(x * (180 / M_PI));
   case NP_DEG2RAD:
-    return zx(x * M_PI / 180);
+    return zx(x * (M_PI / 180));
   case NP_RINT:
     return zx(np_even(x));
   case NP_ROUND:
@@ -296,25 +327,19 @@ static Value np_scalar_math(int op, double x, double y, double imag, double rtol
   case NP_ISREAL:
     return zx_bool(imag == 0);
   case NP_ADD:
-    return imag != 0 ? zxv_record("real", zxv_number(x + y), "imag", zxv_number(imag))
-                     : zx(x + y);
+    return zx(x + y);
   case NP_SUBTRACT:
-    return imag != 0 ? zxv_record("real", zxv_number(x - y), "imag", zxv_number(imag))
-                     : zx(x - y);
+    return zx(x - y);
   case NP_MULTIPLY:
-    return imag != 0
-               ? zxv_record("real", zxv_number(x * y), "imag", zxv_number(imag * y))
-               : zx(x * y);
+    return zx(x * y);
   case NP_POWER:
     return zx(pow(x, y));
   case NP_DIVIDE:
-    return imag != 0
-               ? zxv_record("real", zxv_number(x / y), "imag", zxv_number(imag / y))
-               : zx(x / y);
+    return zx(x / y);
   case NP_FLOOR_DIVIDE:
-    return zx(floor(x / y));
+    return zx(np_floor_divide(x, y));
   case NP_MOD:
-    return zx(x - floor(x / y) * y);
+    return zx(np_remainder(x, y));
   case NP_FMOD:
     return zx(fmod(x, y));
   case NP_ARCTAN2:
@@ -387,90 +412,18 @@ static Value np_dims(Value obj) {
 }
 
 static Value np_operand(Value x) {
-  if (!np_is_array(x) && zx_equal(zxv_typeof(zx_get(x, "__array__")), "function")) {
+  if (!np_is_array(x) && !py_absent(x) &&
+      zx_equal(zxv_typeof(zx_get(x, "__array__")), "function")) {
     return np_typed_array(x, zx_null(), 0);
   }
-  return zxv_is_array(x) ? np_as_array(x) : x;
+  return zxv_is_array(x) ? np_as_array(x) : np_is_array(x) ? np_settled(x) : x;
 }
 
 static Value np_element(Value a, Value shape, int i) {
-  return np_is_array(a) ? zx_get(zx_get(a, "_data"),
-                                 np_broadcast_offset(zx_get(a, "shape"), shape, i))
-                        : a;
-}
-
-static Value np_elementwise(Value mode, Value args) {
-  int op = zx_number(mode);
-  Value kw;
-  size_t n = py_split_args(args, &kw);
-  Value a = np_operand(py_require_arg(args, n, 0, kw, "x"));
-  Value b = op >= NP_ADD     ? np_operand(py_require_arg(args, n, 1, kw, "y"))
-            : op == NP_ROUND ? py_arg(args, n, 1, kw, "decimals", zx(0))
-                             : zx(0);
-  double rtol = zx_number(py_arg(args, n, 2, kw, "rtol", zx(1e-5))),
-         atol = zx_number(py_arg(args, n, 3, kw, "atol", zx(1e-8)));
-  Value shape = np_broadcast_shape(np_dims(a), np_dims(b)), data = zx_array();
-  int length = zx_length(shape) ? np_shape_size(shape) : 1;
-  int complex_out = 0;
-  for (int i = 0; i < length; i++) {
-    Value left = np_element(a, shape, i), right = np_element(b, shape, i);
-    double x = zx_number(left), y = zx_number(right), imag = 0;
-    if (!py_absent(left) && zx_equal(zxv_typeof(left), "object") &&
-        !py_absent(zx_get(left, "imag"))) {
-      x = zx_number(zx_get(left, "real"));
-      imag = zx_number(zx_get(left, "imag"));
-    }
-    if (imag != 0 &&
-        (op == NP_ADD || op == NP_SUBTRACT || op == NP_MULTIPLY || op == NP_DIVIDE)) {
-      complex_out = 1;
-    }
-    Value v = np_scalar_math(op, x, y, imag, rtol, atol);
-    if (!zx_length(shape)) {
-      return v;
-    }
-    zx_set(data, i, v);
+  if (!np_is_array(a)) {
+    return np_plain(a);
   }
-  return np_make(data, shape,
-                 zx(complex_out                                           ? "complex128"
-                    : (op >= NP_ISFINITE && op < NP_ADD) || op >= NP_LESS ? "bool"
-                                                                          : "float64"));
-}
-
-/* Ufuncs expose nin/nout/identity metadata on the bound function object;
- * a null identity means the ufunc has none, matching upstream None. */
-static Value np_ufun(Value fn, int nin, Value identity) {
-  zxv_set(fn, zxv_string("nin"), zxv_number(nin));
-  zxv_set(fn, zxv_string("nout"), zxv_number(1));
-  zxv_set(fn, zxv_string("identity"), py_absent(identity) ? zx_null() : identity);
-  return fn;
-}
-
-static Value np_pair(Value mode, Value args) {
-  Value x = np_operand(zx_get(args, 0)),
-        y = zx_equal(mode, "divmod") ? np_operand(zx_get(args, 1)) : zx(0);
-  Value shape = np_broadcast_shape(np_dims(x), np_dims(y)), left = zx_array(),
-        right = zx_array();
-  int length = zx_length(shape) ? np_shape_size(shape) : 1;
-  for (int i = 0; i < length; i++) {
-    double a = zx_number(np_element(x, shape, i)),
-           b = zx_number(np_element(y, shape, i)), l, r;
-    if (zx_equal(mode, "modf")) {
-      l = modf(a, &r);
-    } else if (zx_equal(mode, "frexp")) {
-      int e = 0;
-      l = frexp(a, &e);
-      r = e;
-    } else {
-      l = floor(a / b);
-      r = a - l * b;
-    }
-    if (!zx_length(shape)) {
-      return py_tuple_from_array(zx_list(l, r));
-    }
-    zx_set(left, i, l);
-    zx_set(right, i, r);
-  }
-  return py_tuple_from_array(zx_list(
-      np_make(left, shape, zx("float64")),
-      np_make(right, shape, zx(zx_equal(mode, "frexp") ? "int32" : "float64"))));
+  int at = np_broadcast_offset(zx_get(a, "shape"), shape, i);
+  return np_is_view(a) ? zx_get(zx_get(a, "_root"), zx_get(zx_get(a, "_at"), at))
+                       : zx_get(zx_get(a, "_data"), at);
 }

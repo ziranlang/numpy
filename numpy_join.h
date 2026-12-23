@@ -5,7 +5,7 @@ static Value np_join_axis(Value arrays, int axis) {
     py_throw("ValueError", "need at least one array");
   }
   Value first = zx_get(arrays, 0), shape = np_dims(first), dims = py_list_copy(shape),
-        out = zx_array(), dtype = np_dtype_name(first);
+        out = zx_array(), dtype = np_dtype_name(first), sources = zx_array();
   int rank = zx_length(shape);
   axis = np_axis(axis, rank);
   int width = 0, groups = 1, stride = np_stride(shape, axis);
@@ -19,20 +19,27 @@ static Value np_join_axis(Value arrays, int axis) {
     }
     for (int k = 0; k < rank; k++) {
       if (k != axis && np_dim(s, k) != np_dim(shape, k)) {
-        py_throw("ValueError", "array dimensions do not match");
+        py_throw_val(
+            "ValueError",
+            zx_join("all the input array dimensions except for the concatenation axis "
+                    "must match exactly, but along dimension ",
+                    np_int_text(k), ", the array at index 0 has size ",
+                    np_int_text(np_dim(shape, k)), " and the array at index ",
+                    np_int_text(j), " has size ", np_int_text(np_dim(s, k))));
       }
     }
     width += np_dim(s, axis);
     dtype = np_promote(dtype, np_dtype_name(a));
+    zxv_append(sources, zx_get(a, "_data"));
   }
   zx_set(dims, axis, width);
   int p = 0;
   for (int i = 0; i < groups; i++) {
     for (int j = 0; j < count; j++) {
-      Value a = zx_get(arrays, j), data = zx_get(a, "_data");
+      Value a = zx_get(arrays, j), data = zx_get(sources, j);
       int block = np_dim(np_dims(a), axis) * stride;
       for (int k = 0; k < block; k++) {
-        zx_set(out, p++, zx_get(data, i * block + k));
+        zx_set(out, p++, np_fit(dtype, zx_get(data, i * block + k)));
       }
     }
   }
@@ -82,7 +89,7 @@ static Value np_block(Value tree, int depth, int rank) {
 }
 
 static Value np_slice_axis(Value a, int axis, int start, int stop, int squeeze) {
-  Value s = np_dims(a), data = zx_get(a, "_data"), out = zx_array();
+  Value s = np_dims(a), out = zx_array();
   int stride = np_stride(s, axis), width = np_dim(s, axis);
   if (stop < start) {
     stop = start;
@@ -91,11 +98,10 @@ static Value np_slice_axis(Value a, int axis, int start, int stop, int squeeze) 
   Value dims = np_splice_shape(s, axis, 1, squeeze ? zx_array() : zx_list(len));
   int size = np_shape_size(dims);
   for (int i = 0; i < size; i++) {
-    zx_set(out, i,
-           zx_get(data,
-                  (i / (len * stride) * width + start) * stride + i % (len * stride)));
+    zxv_append(out,
+               zx((i / (len * stride) * width + start) * stride + i % (len * stride)));
   }
-  return np_make(out, py_tuple_from_array(dims), np_dtype_name(a));
+  return np_view(a, out, dims);
 }
 
 static Value np_join_arrays(Value op, Value args) {

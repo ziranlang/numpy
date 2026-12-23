@@ -10,9 +10,19 @@ copies by default; `copy=None` reuses a matching array where possible, and
 `copy=False` rejects a required copy. `asarray` reuses a matching array by
 default. Explicit dtype conversion uses the same scalar casting code as the
 other array constructors. Inferred dtypes include bool, integer, floating,
-complex, string and object values. The runtime currently loses the distinction
-between an integral floating literal and an integer, so those inference cases
-remain incomplete.
+complex, string and object values. In a Python program 2.0 stays a
+float and 2 an integer; the other languages have one type of number, so there a
+whole number counts as an integer.
+
+Results take NumPy 2's types: integers stay integers, a Python number takes the
+type of the array, and sums of integers are 64 bits wide. Python has all
+operators, comparisons, masks, lists of indices, slices and assignment to them.
+Slices, `T`, `reshape`, `flip` and `split` are views that share their elements.
+`str` and `repr` follow NumPy's rules. Single values come back as Python's own
+`int`, `float`, `bool` and `complex`, so `repr` shows `2.0` instead of
+`np.float64(2.0)`. Integers above 2**53 lose digits. `numpy.random` is missing.
+Python and another language linked into one program share this module; the arrays
+then give Python's types to both.
 
 The bound ufunc exports expose `nin`, `nout` and `identity`. An absent upstream
 identity is explicit null, and logical ufunc identities retain boolean types.

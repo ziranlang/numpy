@@ -1,6 +1,8 @@
 /* Descending coefficients for the module-level functions, ascending for
  * numpy.polynomial.polynomial. Both use Horner evaluation. */
 static Value np_poly_eval(Value coeff, Value x, int ascending) {
+  Value type = np_dtype_name(np_as_array(coeff));
+  coeff = np_flat(coeff);
   Value a = np_as_array(x), data = zx_get(a, "_data"), out = zx_array();
   int n = zx_length(coeff);
   for (int i = 0; i < zx_length(data); i++) {
@@ -10,8 +12,9 @@ static Value np_poly_eval(Value coeff, Value x, int ascending) {
     }
     zx_set(out, i, v);
   }
-  return zx_length(np_dims(a)) ? np_make(out, np_dims(a), zx("float64"))
-                               : zx_get(out, 0);
+  type = np_promote(type, np_dtype_name(a));
+  return zx_length(np_dims(a)) ? np_make(out, np_dims(a), type)
+                               : np_scalar(type, zx_get(out, 0));
 }
 
 static Value np_poly_call(Value coeff, Value args) {
@@ -22,7 +25,7 @@ static Value np_coeff(Value a) {
   if (!py_absent(a) && !py_absent(zx_get(a, "coeffs"))) {
     a = zx_get(a, "coeffs");
   }
-  return np_flat(a);
+  return np_as_array(a);
 }
 
 static Value np_poly_trim(Value a) {
@@ -36,13 +39,14 @@ static Value np_poly_trim(Value a) {
 static Value np_polynomial(Value op, Value args) {
   Value kw;
   int argc = py_split_args(args, &kw);
-  Value x = zx_get(args, 0), y = zx_get(args, 1), a = np_coeff(x), out = zx_array();
+  Value x = zx_get(args, 0), y = zx_get(args, 1), source = np_coeff(x),
+        a = zx_get(source, "_data"), type = np_dtype_name(source), out = zx_array();
   int n = zx_length(a);
   if (zx_equal(op, "series")) {
     return np_poly_eval(np_coeff(y), x, 1);
   }
   if (zx_equal(op, "polyval")) {
-    return np_poly_eval(a, y, 0);
+    return np_poly_eval(source, y, 0);
   }
   if (zx_equal(op, "polyfit")) {
     int deg = zx_number(py_require_arg(args, argc, 2, kw, "deg"));
@@ -93,17 +97,18 @@ static Value np_polynomial(Value op, Value args) {
   if (zx_equal(op, "poly1d")) {
     if (zx_truth(y)) {
       a = np_flat(np_polynomial(zx("poly"), zx_list(x)));
+      type = zx("float64");
     }
     a = np_poly_trim(a);
     if (!zx_length(a)) {
       a = zx_list(0);
     }
-    Value coeff = np_vector(a);
+    Value coeff = np_vector_of(a, type);
     int order = zx_length(a) - 1;
     return zx_props("c", coeff, "coef", coeff, "coeffs", coeff, "coefficients", coeff,
                     "order", order, "o", order, "variable",
                     py_arg(args, argc, 2, kw, "variable", zx("x")), "__call__",
-                    zxv_bind(np_poly_call, a));
+                    zxv_bind(np_poly_call, coeff));
   }
   if (zx_equal(op, "polyint") || zx_equal(op, "polyder")) {
     int integral = zx_equal(op, "polyint"),
@@ -123,12 +128,15 @@ static Value np_polynomial(Value op, Value args) {
       }
       a = out;
     }
-    return np_vector(a);
+    return np_vector_of(a, integral ? zx("float64") : type);
   }
-  Value b = np_coeff(y);
+  Value other = np_coeff(y), b = zx_get(other, "_data");
+  type = np_promote(type, np_dtype_name(other));
   int m = zx_length(b);
   if (zx_equal(op, "polymul")) {
-    return np_convolution(np_poly_trim(a), np_poly_trim(b), zx("full"), 0);
+    return np_convolution(np_vector_of(np_poly_trim(a), np_dtype_name(source)),
+                          np_vector_of(np_poly_trim(b), np_dtype_name(other)),
+                          zx("full"), 0);
   }
   if (zx_equal(op, "polydiv")) {
     Value rem = py_list_copy(a);
@@ -158,7 +166,7 @@ static Value np_polynomial(Value op, Value args) {
            v = i < size - m ? 0 : np_at(b, i - size + m);
     zx_set(out, i, zx_equal(op, "polysub") ? u - v : u + v);
   }
-  return np_vector(out);
+  return np_vector_of(out, type);
 }
 
 static Value np_poly_namespace(void) {

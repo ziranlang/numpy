@@ -84,6 +84,8 @@ static Value np_buffer(Value buffer, Value type, int count, int offset) {
   return np_make(data, py_tuple_from_array(zx_list(count)), name);
 }
 
+static void np_attach_operators(Value a);
+
 static Value np_io_method(Value arr, Value op, Value args);
 
 static Value np_method(Value ctx, Value args) {
@@ -113,13 +115,14 @@ static Value np_method(Value ctx, Value args) {
     if (zx_length(args) > 1 || zxv_is_array(x)) {
       return np_getitem(a, zx_list(zx_length(args) > 1 ? args : x));
     }
-    return zx_get(data, py_absent(x) ? 0 : np_normalize(zx_number(x), n));
+    return np_scalar(name,
+                     zx_get(data, py_absent(x) ? 0 : np_normalize(zx_number(x), n)));
   }
   if (zx_equal(op, "astype") || zx_equal(op, "copy")) {
     return np_array_query(op, all);
   }
   if (zx_equal(op, "clip")) {
-    return np_clip(zx_null(), all);
+    return np_clip(zx_bool(1), all);
   }
   if (zx_equal(op, "round")) {
     return np_elementwise(zx(NP_ROUND), all);
@@ -143,16 +146,17 @@ static Value np_method(Value ctx, Value args) {
     return np_make(values, s, real || imag ? zx("float64") : name);
   }
   if (zx_equal(op, "diagonal") || zx_equal(op, "trace")) {
-    if (rank != 2) {
-      py_throw("ValueError", "expected a matrix");
+    if (rank != 2 || zx_length(args) > 1) {
+      return la_layout(zx(zx_equal(op, "trace") ? LA_TRACE : LA_DIAGONAL), all);
     }
     int rows = np_dim(s, 0), cols = np_dim(s, 1), k = py_absent(x) ? 0 : zx_number(x);
     Value diag = zx_array();
     for (int i = k < 0 ? -k : 0; i < rows && i + k < cols; i++) {
       zxv_append(diag, zx_get(data, i * cols + i + k));
     }
-    return zx_equal(op, "trace") ? np_reduce_axis(zx("sum"), zx_list(diag))
-                                 : np_vector(diag);
+    return zx_equal(op, "trace")
+               ? np_reduce_axis(zx("sum"), zx_list(np_vector_of(diag, name)))
+               : np_vector_of(diag, name);
   }
   if (zx_equal(op, "transpose") && zx_length(args) > 1) {
     return np_permute(a, args);
@@ -177,7 +181,7 @@ static Value np_method(Value ctx, Value args) {
     int fill = zx_equal(op, "fill");
     Value ordered = fill ? zx_null() : zx_get(np_ordering(op, all), "_data");
     for (int i = 0; i < n; i++) {
-      zx_set(data, i, fill ? np_cast_one(name, x) : zx_get(ordered, i));
+      np_put(a, i, fill ? x : zx_get(ordered, i));
     }
     return zx_null();
   }
@@ -245,6 +249,9 @@ static Value np_method(Value ctx, Value args) {
       }
       zx_set(result, i, np_unpack(b + (set ? 0 : offset), set ? name : type));
     }
+    if (inplace) {
+      np_store(a, result);
+    }
     return set ? zx_null() : inplace ? a : np_make(result, s, type);
   }
   if (zx_equal(op, "resize")) {
@@ -280,7 +287,11 @@ static void np_attach(Value a, Value dtype) {
     }
     zx_set(strides, j, n ? item * np_stride(shape, j) : 0);
   }
-  zx_set(a, "dtype", np_descriptor(name));
+  Value type = np_descriptor(name);
+  if (np_kind(name) == 'U') {
+    item = np_text_width(type, data, 1);
+  }
+  zx_set(a, "dtype", type);
   zx_set(a, "itemsize", item);
   zx_set(a, "nbytes", item * n);
   zx_set(a, "strides", py_tuple_from_array(strides));
@@ -313,4 +324,5 @@ static void np_attach(Value a, Value dtype) {
       zx_set(a, op, fn);
     }
   }
+  np_attach_operators(a);
 }

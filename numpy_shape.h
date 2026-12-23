@@ -12,13 +12,10 @@ static int np_wrap(int x, int n) {
 }
 
 static Value np_view_shape(Value a, Value shape) {
-  if (np_shape_size(shape) != zx_length(zx_get(a, "_data"))) {
+  if (np_shape_size(shape) != np_shape_size(np_dims(a))) {
     py_throw("ValueError", "size mismatch");
   }
-  Value b = np_make(zx_get(a, "_data"), py_tuple_from_array(shape), np_dtype_name(a));
-  Value base = zx_get(a, "base");
-  zx_set(b, "base", py_absent(base) ? a : base);
-  return b;
+  return np_reshaped(a, shape);
 }
 
 static Value np_expand(Value a, int axis) {
@@ -38,9 +35,9 @@ static Value np_atleast(Value a, int rank) {
 }
 
 static Value np_permute(Value a, Value axes) {
-  Value s = np_dims(a), dims = zx_array(), strides = zx_array(),
-        data = zx_get(a, "_data"), out = zx_array(), seen = zx_array();
-  int rank = zx_length(s);
+  Value s = np_dims(a), dims = zx_array(), strides = zx_array(), out = zx_array(),
+        seen = zx_array();
+  int rank = zx_length(s), size = np_shape_size(s);
   if (zx_length(axes) != rank) {
     py_throw("ValueError", "axes don't match array");
   }
@@ -53,17 +50,16 @@ static Value np_permute(Value a, Value axes) {
     zx_set(dims, j, zx_get(s, axis));
     zx_set(strides, j, np_stride(s, axis));
   }
-  for (int i = 0; i < zx_length(data); i++) {
+  for (int i = 0; i < size; i++) {
     int k = 0, p = i;
     for (int j = rank - 1; j >= 0; j--) {
       int width = np_dim(dims, j);
       k += p % width * np_dim(strides, j);
       p /= width;
     }
-    zx_set(out, i, zx_get(data, k));
+    zxv_append(out, zx(k));
   }
-  Value b = np_make(out, py_tuple_from_array(dims), np_dtype_name(a));
-  return b;
+  return np_view(a, out, dims);
 }
 
 static Value np_bcast_to(Value a, Value shape) {
@@ -71,13 +67,14 @@ static Value np_bcast_to(Value a, Value shape) {
   if (!np_same_shape(np_broadcast_shape(s, shape), shape)) {
     py_throw("ValueError", "cannot broadcast to requested shape");
   }
-  Value data = zx_array();
+  Value at = zx_array();
   int n = np_shape_size(shape);
+  a = np_as_array(a);
   for (int i = 0; i < n; i++) {
-    zx_set(data, i, np_element(a, shape, i));
+    zxv_append(at, zx(np_broadcast_offset(s, shape, i)));
   }
-  Value result = np_make(data, py_tuple_from_array(shape), np_dtype_name(a));
-  zx_set(result, "_readonly", zx_bool(1));
+  Value result = np_view(a, at, shape);
+  np_lock(result);
   return result;
 }
 
@@ -110,13 +107,15 @@ static Value np_layout(Value op, Value args) {
         dtype = np_dtype_name(a), out = zx_array(), dims = zx_array();
   int rank = zx_length(s), n = zx_length(data);
   if (zx_equal(op, "shares_memory") || zx_equal(op, "may_share_memory")) {
-    return zx_bool(n && np_is_array(y) && zx_equal(data, zx_get(y, "_data")));
+    return zx_bool(n && np_is_array(y) && np_overlap(a, y));
   }
   if (zx_equal(op, "broadcast_to")) {
     return np_bcast_to(a, np_parse_shape(y));
   }
   if (zx_equal(op, "ravel")) {
-    return np_view_shape(a, zx_list(n));
+    int fortran = zx_equal(py_arg(args, argc, 1, kw, "order", zx("C")), "F");
+    return np_view_shape(fortran ? np_layout(zx("transpose"), zx_list(a)) : a,
+                         zx_list(n));
   }
   if (zx_equal(op, "resize")) {
     dims = np_parse_shape(y);
@@ -252,8 +251,9 @@ static Value np_layout(Value op, Value args) {
   }
   for (int i = 0; i < n; i++) {
     int j = i / stride % width,
-        target = roll ? np_wrap(j - (int)zx_number(y), width) : width - 1 - j;
-    zx_set(out, i, zx_get(data, i + (target - j) * stride));
+        target = roll ? np_wrap(j - (int)zx_number(y), width) : width - 1 - j,
+        from = i + (target - j) * stride;
+    zxv_append(out, roll ? zx_get(data, from) : zx(from));
   }
-  return np_make(out, s, dtype);
+  return roll ? np_make(out, s, dtype) : np_view(a, out, s);
 }

@@ -174,7 +174,7 @@ static void la_read(LaTensor *t, zx_value value) {
 static zx_value la_result(zx_value data, int rank, const int *dim) {
   la_rank(rank);
   if (!rank) {
-    return la_get(data, 0);
+    return np_scalar(zxv_string("float64"), la_get(data, 0));
   }
   zx_value shape = zxv_array();
   for (int i = 0; i < rank; i++) {
@@ -227,9 +227,26 @@ static zx_value la_out(zx_value result, zx_value target) {
     }
   }
   for (int j = 0; j < a.size; j++) {
-    zxv_set(b.data, zxv_number(j), la_get(a.data, j));
+    np_put(target, j, la_get(a.data, j));
   }
   return target;
+}
+
+static zx_value np_nested_type(zx_value value, zx_value found);
+
+/* RESULT with the type TYPE of the operands it was made of. */
+static zx_value la_typed(zx_value result, zx_value type) {
+  if (!np_is_array(result)) {
+    return np_scalar(type, np_plain(result));
+  }
+  return zxv_equal(np_dtype_name(result), type)
+             ? result
+             : np_make(zxv_get(result, zxv_string("_data")),
+                       zxv_get(result, zxv_string("shape")), type);
+}
+
+static zx_value la_pair_type(zx_value a, zx_value b) {
+  return np_nested_type(b, np_nested_type(a, zxv_null()));
 }
 
 /* A label shared by operands is either retained (batch/broadcast) or
@@ -448,6 +465,7 @@ static zx_value la_product_op(zx_value context, zx_value args) {
   }
   zx_value answer =
       la_contract(terms, 2, output, rank, op == LA_VDOT || op == LA_VEC || op == LA_VM);
+  answer = la_typed(answer, la_pair_type(la_get(args, 0), la_get(args, 1)));
   return la_out(answer, py_arg(args, argc, op == LA_TENSOR || op == LA_VEC ? 3 : 2, kw,
                                "out", zxv_null()));
 }
@@ -483,7 +501,8 @@ static zx_value la_kron(zx_value ctx, zx_value args) {
     la_complex_store(data, i, la_number(av) * la_number(bv),
                      la_is_complex(av) || la_is_complex(bv));
   }
-  return la_result(data, rank, dim);
+  return la_typed(la_result(data, rank, dim),
+                  la_pair_type(la_get(args, 0), la_get(args, 1)));
 }
 
 static zx_value la_chain(zx_value values, int count, const int *split, int i, int j) {
@@ -609,7 +628,8 @@ static zx_value la_cross(zx_value strict, zx_value args) {
                      la_is_complex(ap) || la_is_complex(aq) || la_is_complex(bp) ||
                          la_is_complex(bq));
   }
-  return la_result(out, rank, dims);
+  return la_typed(la_result(out, rank, dims),
+                  la_pair_type(la_get(args, 0), la_get(args, 1)));
 }
 
 enum {
@@ -638,7 +658,7 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
                                                                      : "a");
   LaTensor a;
   int dims[LA_DIMS], steps[LA_DIMS], rank = 0;
-  zx_value out = zxv_array();
+  zx_value out = zxv_array(), type = np_nested_type(input, zxv_null());
   if (op == LA_TRI || op == LA_VANDER) {
     if (op == LA_TRI) {
       dims[0] = la_int(input);
@@ -676,7 +696,7 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
         power *= x;
       }
     }
-    return la_result(out, 2, dims);
+    return la_typed(la_result(out, 2, dims), type);
   }
   la_read(&a, input);
   int n = a.rank;
@@ -697,7 +717,7 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
       zxv_set(out, zxv_number(i),
               c - r == k ? la_get(a.data, la_min(r, c)) : zxv_number(0));
     }
-    return la_result(out, 2, dims);
+    return la_typed(la_result(out, 2, dims), type);
   }
   if (op == LA_UPPER || op == LA_LOWER) {
     if (!n) {
@@ -715,7 +735,7 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
       a.dim[1] = cols;
       n++;
     }
-    return la_result(out, n, a.dim);
+    return la_typed(la_result(out, n, a.dim), type);
   }
   if (n < 2 || (op == LA_DIAG && n != 2)) {
     py_throw("ValueError", "expected a matrix");
@@ -728,7 +748,7 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
     }
     a.dim[n - 2] = cols;
     a.dim[n - 1] = rows;
-    return la_result(out, n, a.dim);
+    return la_typed(la_result(out, n, a.dim), type);
   }
   int x = n - 2, y = n - 1;
   if (op == LA_DIAGONAL || op == LA_TRACE) {
@@ -770,7 +790,10 @@ static zx_value la_layout(zx_value ctx, zx_value args) {
   if (!trace) {
     dims[rank++] = len;
   }
-  zx_value result = la_result(out, rank, dims);
+  if (trace && zxv_equal(type, zxv_string("bool"))) {
+    type = zxv_string("int64");
+  }
+  zx_value result = la_typed(la_result(out, rank, dims), type);
   return op == LA_TRACE ? la_out(result, py_arg(args, argc, 5, kw, "out", zxv_null()))
                         : result;
 }

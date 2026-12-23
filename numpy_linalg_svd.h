@@ -317,7 +317,8 @@ static zx_value la_spectral(zx_value ctx, zx_value args) {
     return answer;
   }
   if (op == LA_RANK || op == LA_COND) {
-    return la_result(out, d, a.dim);
+    return la_typed(la_result(out, d, a.dim),
+                    zxv_string(op == LA_RANK ? "int64" : "float64"));
   }
   if (op == LA_PINV) {
     a.dim[d] = n;

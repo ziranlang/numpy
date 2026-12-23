@@ -262,6 +262,9 @@ static zx_value la_square(zx_value ctx, zx_value args) {
     free(m);
   }
   zx_value result = la_result(data, op <= LA_SLOG ? a.rank - 2 : a.rank, a.dim);
+  if (op == LA_POWER && exponent >= 0) {
+    result = la_typed(result, np_nested_type(la_get(args, 0), zxv_null()));
+  }
   if (op == LA_SLOG) {
     return la_named_pair("sign", result, "logabsdet",
                          la_result(logs, a.rank - 2, a.dim));

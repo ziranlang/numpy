@@ -531,6 +531,10 @@ static zx_value la_einsum(zx_value path, zx_value args) {
   zx_value value = zxv_truth(optimize)
                        ? la_path(terms, count, &output, optimize, 1)
                        : la_contract(terms, count, output.axis, output.n, 0);
-  return la_out(value, py_arg(args, n, n, kw, "out", zxv_null()));
+  zx_value type = zxv_null();
+  for (int i = 0; i < count; i++) {
+    type = np_nested_type(la_get(args, notation ? i + 1 : 2 * i), type);
+  }
+  return la_out(la_typed(value, type), py_arg(args, n, n, kw, "out", zxv_null()));
 }
 #endif

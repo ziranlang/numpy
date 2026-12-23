@@ -2,7 +2,8 @@
 
 /* Real-valued signal processing. Kernel reversal distinguishes convolution
  * from correlation. Centering is relative to the length of the shorter input. */
-static Value np_convolution(Value a, Value b, Value mode, int corr) {
+static Value np_convolution(Value x, Value y, Value mode, int corr) {
+  Value a = np_flat(x), b = np_flat(y);
   int n = zx_length(a), m = zx_length(b);
   if (!n || !m) {
     py_throw("ValueError", "empty signal");
@@ -28,7 +29,8 @@ static Value np_convolution(Value a, Value b, Value mode, int corr) {
     }
     zx_set(data, i, v);
   }
-  return np_vector(data);
+  return np_vector_of(
+      data, np_promote(np_dtype_name(np_as_array(x)), np_dtype_name(np_as_array(y))));
 }
 
 static Value np_covariance(Value x, Value y, int rowvar, int ddof, int normalize) {
@@ -76,7 +78,7 @@ static Value np_covariance(Value x, Value y, int rowvar, int ddof, int normalize
   }
   free(data);
   return count == 1
-             ? zx_get(out, 0)
+             ? np_scalar(zx("float64"), zx_get(out, 0))
              : np_make(out, py_tuple_from_array(zx_list(count, count)), zx("float64"));
 }
 
@@ -87,8 +89,7 @@ static Value np_signal(Value op, Value args) {
   if (zx_equal(op, "correlate") || zx_equal(op, "convolve")) {
     int corr = zx_equal(op, "correlate");
     return np_convolution(
-        np_flat(x), np_flat(y),
-        py_arg(args, argc, 2, kw, "mode", zx(corr ? "valid" : "full")), corr);
+        x, y, py_arg(args, argc, 2, kw, "mode", zx(corr ? "valid" : "full")), corr);
   }
   if (zx_equal(op, "cov") || zx_equal(op, "corrcoef")) {
     int rowvar = zx_truth(py_arg(args, argc, 2, kw, "rowvar", zx_bool(1))),
@@ -119,7 +120,7 @@ static Value np_signal(Value op, Value args) {
                                       (np_at(xp, k) - np_at(xp, k - 1)));
       }
     }
-    return np_is_number(x) ? zx_get(out, 0)
+    return np_is_number(x) ? np_scalar(zx("float64"), zx_get(out, 0))
                            : np_make(out, np_dims(np_operand(x)), zx("float64"));
   }
   if (zx_equal(op, "unwrap") || zx_equal(op, "gradient")) {

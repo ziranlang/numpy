@@ -8,41 +8,6 @@
  * exceptions namespace. Iterator adapters use the shared Python next/iter
  * protocol; shape and yielded-value rules remain NumPy semantics. */
 
-static zx_value np_error_message(zx_value message, zx_value args) {
-  (void)args;
-  return message;
-}
-
-static zx_value np_axis_error_type(void);
-
-static zx_value np_axis_error(zx_value context, zx_value args) {
-  (void)context;
-  zx_value message;
-  if (zxv_length(args) >= 2) {
-    message = zxv_concat(
-        zxv_concat(zxv_string("axis "), zxv_to_string(zxv_get(args, zxv_number(0)))),
-        zxv_concat(zxv_string(" is out of bounds for array of dimension "),
-                   zxv_to_string(zxv_get(args, zxv_number(1)))));
-  } else if (zxv_length(args) == 1) {
-    message = zxv_to_string(zxv_get(args, zxv_number(0)));
-  } else {
-    message = zxv_string("");
-  }
-  return zxv_record("$type", np_axis_error_type(), "kind", zxv_string("AxisError"),
-                    "args", py_tuple_from_array(args), "message", message, "__str__",
-                    zxv_bind(np_error_message, message));
-}
-
-static zx_value np_axis_error_type(void) {
-  static zx_value type;
-  if (!zxv_equal(zxv_typeof(type), zxv_string("function"))) {
-    type = zxv_bind(np_axis_error, zxv_undefined());
-    zxv_set(type, zxv_string("kind"), zxv_string("AxisError"));
-    zxv_set(type, zxv_string("__name__"), zxv_string("AxisError"));
-  }
-  return type;
-}
-
 static zx_value np_too_hard_error_type(void);
 
 static zx_value np_too_hard_error(zx_value context, zx_value args) {
@@ -76,13 +41,14 @@ static zx_value np_coords(zx_value shape, size_t index) {
 static zx_value np_callmap_core(zx_value fn, zx_value args, zx_value dtype) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  zx_value x = py_require_arg(args, n, 0, kw, "array");
+  zx_value x = np_as_array(py_require_arg(args, n, 0, kw, "array")),
+           from = np_dtype_name(x);
   zx_value shape;
   zx_value data = np_from_nested(x, &shape);
   zx_value out = zxv_array();
   for (size_t i = 0; i < (size_t)zxv_length(data); i++) {
     zxv_set(out, zxv_number((double)i),
-            zxv_call1(fn, zxv_get(data, zxv_number((double)i))));
+            zxv_call1(fn, np_scalar(from, zxv_get(data, zxv_number((double)i)))));
   }
   return np_make(out, shape, dtype);
 }
@@ -100,16 +66,18 @@ static zx_value np_vectorize(zx_value mode, zx_value args) {
 static zx_value np_callmap_infer(zx_value fn, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  zx_value x = py_require_arg(args, n, 0, kw, "array");
+  zx_value x = np_as_array(py_require_arg(args, n, 0, kw, "array")),
+           from = np_dtype_name(x);
   zx_value shape;
   zx_value data = np_from_nested(x, &shape);
   zx_value out = zxv_array();
   for (size_t i = 0; i < (size_t)zxv_length(data); i++) {
     zxv_set(out, zxv_number((double)i),
-            zxv_call1(fn, zxv_get(data, zxv_number((double)i))));
+            zxv_call1(fn, np_scalar(from, zxv_get(data, zxv_number((double)i)))));
   }
-  zx_value name = zxv_string(np_infer_dtype(out));
-  return np_make(np_plain_data(out), shape, name);
+  return zxv_length(shape) ? np_make(zxv_get(np_as_array(out), zxv_string("_data")),
+                                     shape, np_dtype_name(np_as_array(out)))
+                           : zxv_get(out, zxv_number(0));
 }
 
 static zx_value np_callmap_object(zx_value fn, zx_value args) {
@@ -135,6 +103,17 @@ static zx_value np_fromfunction(zx_value mode, zx_value args) {
   size_t n = py_split_args(args, &kw);
   zx_value fn = py_require_arg(args, n, 0, kw, "function");
   zx_value shape = np_parse_shape(py_require_arg(args, n, 1, kw, "shape"));
+  if (np_in_python()) {
+    /* The function gets one array of positions for each axis. */
+    zx_value grids = np_grids(zxv_string("indices"), zxv_list(shape)),
+             each = zxv_array();
+    for (int i = 0; i < zxv_length(shape); i++) {
+      zxv_append(each, np_typed_array(
+                           np_getitem(grids, zxv_list(zxv_number(i))),
+                           py_arg(args, n, 2, kw, "dtype", zxv_string("float64")), 0));
+    }
+    return zxv_call(fn, each);
+  }
   size_t count = np_shape_size(shape);
   zx_value data = zxv_array();
   for (size_t i = 0; i < count; i++) {
@@ -190,8 +169,20 @@ static zx_value np_apply_along_axis(zx_value mode, zx_value args) {
               zxv_get(shape, zxv_number((double)d)));
     }
   }
-  zx_value name = zxv_string(np_infer_dtype(out));
-  return np_make(np_plain_data(out), py_tuple_from_array(out_shape), name);
+  /* Results that are arrays take the place of the axis. */
+  zx_value made = np_as_array(out), each = np_dims(made);
+  if (zxv_length(each) > 1) {
+    made = np_make(zxv_get(made, zxv_string("_data")),
+                   py_tuple_from_array(py_list_concat(
+                       out_shape, zxv_range(each, 1, zxv_length(each) - 1))),
+                   np_dtype_name(made));
+    return np_layout(zxv_string("moveaxis"),
+                     zxv_list(made, zxv_number(nd - 1), zxv_number(axis)));
+  }
+  return zxv_length(out_shape)
+             ? np_make(zxv_get(made, zxv_string("_data")),
+                       py_tuple_from_array(out_shape), np_dtype_name(made))
+             : la_get(out, 0);
 }
 
 static zx_value np_apply_over_axes(zx_value mode, zx_value args) {
@@ -237,7 +228,7 @@ static Value np_cursor_element(Value owner, Value args) {
         offset = zx_get(owner, 1);
   if (zx_length(args)) {
     np_writeable(operand);
-    zx_set(data, offset, np_cast_one(np_dtype_name(operand), zx_get(args, 0)));
+    return np_put(operand, (int)zx_number(offset), zx_get(args, 0));
   }
   return zx_get(data, offset);
 }
@@ -366,10 +357,12 @@ static Value np_cursor_next(Value self, Value args) {
   }
   Value shape = zx_get(self, "_shape"), result;
   if (mode == 3) {
-    result = zx_get(zx_get(self, "_data"), i);
+    result = np_scalar(np_dtype_name(zx_get(self, "base")),
+                       zx_get(zx_get(self, "_data"), i));
   } else if (mode == 1) {
     result = py_tuple_from_array(
-        zx_list(np_coords(shape, (size_t)i), zx_get(zx_get(self, "_data"), i)));
+        zx_list(np_coords(shape, (size_t)i),
+                np_scalar(zx_get(self, "_type"), zx_get(zx_get(self, "_data"), i))));
   } else {
     int changed = i != zx_number(zx_get(self, "_current"));
     zx_set(self, "_current", i);
@@ -473,8 +466,8 @@ static Value np_flat_slice(Value context, Value args) {
   Value values = np_flat(zx_get(args, 3));
   int n = zx_length(values);
   for (long long j = 0; n && j < plan.count; j++) {
-    zx_set(data, (int)(plan.first + j * plan.step),
-           np_cast_one(dtype, zx_get(values, (int)(j % n))));
+    int at = (int)(plan.first + j * plan.step);
+    zx_set(data, at, np_put(parent, at, zx_get(values, (int)(j % n))));
   }
   if (n) {
     zx_set(self, "_index", 0);
@@ -530,10 +523,10 @@ static Value np_flat_access(Value context, Value args) {
     if (zx_truth(key)) {
       int at = write ? zx_number(zx_get(self, "_index")) : 0;
       if (write) {
-        zx_set(data, at, np_cast_one(dtype, zx_get(args, 1)));
+        zx_set(data, at, np_put(parent, at, zx_get(args, 1)));
         return zx_null();
       }
-      return zx_get(data, at);
+      return np_scalar(dtype, zx_get(data, at));
     }
     return write ? zx_null()
                  : np_make(zx_array(), py_tuple_from_array(zx_list(0)), dtype);
@@ -565,7 +558,7 @@ static Value np_flat_access(Value context, Value args) {
       int at = mask ? j : np_flat_index(index, count);
       if (write) {
         if (nv) {
-          zx_set(data, at, np_cast_one(dtype, zx_get(values, used % nv)));
+          zx_set(data, at, np_put(parent, at, zx_get(values, used % nv)));
           zx_set(self, "_index", at);
           zx_set(self, "_finished", zx_bool(0));
         }
@@ -580,7 +573,7 @@ static Value np_flat_access(Value context, Value args) {
   }
   int at = np_flat_index(key, count);
   if (!write) {
-    return zx_get(data, at);
+    return np_scalar(dtype, zx_get(data, at));
   }
   Value value = zx_get(args, 1);
   if (zxv_is_array(value) || (np_is_array(value) && zx_length(np_dims(value)))) {
@@ -591,7 +584,7 @@ static Value np_flat_access(Value context, Value args) {
   if (np_is_array(value)) {
     value = zx_get(zx_get(value, "_data"), 0);
   }
-  zx_set(data, at, np_cast_one(dtype, value));
+  zx_set(data, at, np_put(parent, at, value));
   zx_set(self, "_index", 0);
   zx_set(self, "_finished", zx_bool(0));
   return zx_null();
@@ -603,10 +596,10 @@ static Value np_flat_property(Value parent, Value args) {
     if (zx_truth(zx_get(parent, "_readonly"))) {
       py_throw("ValueError", "array is read-only");
     }
-    Value values = np_flat(zx_get(args, 0)), dtype = np_dtype_name(parent);
+    Value values = np_flat(zx_get(args, 0));
     int count = zx_length(values);
     for (int j = 0; count && j < zx_length(data); j++) {
-      zx_set(data, j, np_cast_one(dtype, zx_get(values, j % count)));
+      np_put(parent, j, zx_get(values, j % count));
     }
     return zx_null();
   }
@@ -714,6 +707,7 @@ static zx_value np_ndenumerate(zx_value mode, zx_value args) {
   zx_value data = zxv_get(arr, zxv_string("_data"));
   zx_value out = np_cursor(1, shape, (int)count);
   zx_set(out, "_data", data);
+  zx_set(out, "_type", np_dtype_name(arr));
   return out;
 }
 

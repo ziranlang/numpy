@@ -180,27 +180,6 @@ static Value np_float_text(double x, int precision, int scientific) {
   return zx_join(prefix, exponent);
 }
 
-static Value np_render(Value data, Value dims, int depth, int *pos, int repr,
-                       int floating, int precision, Value sep) {
-  Value parts = zx_array();
-  int width = np_dim(dims, depth);
-  for (int j = 0; j < width; j++) {
-    Value item;
-    if (depth + 1 < zx_length(dims)) {
-      item = np_render(data, dims, depth + 1, pos, repr, floating, precision, sep);
-    } else {
-      Value v = zx_get(data, (*pos)++);
-      item = floating ? np_float_text(zx_number(v), precision, 0) : zx_text(v);
-    }
-    zx_set(parts, j, item);
-  }
-  Value join = depth + 1 == zx_length(dims)
-                   ? sep
-                   : zx_join(repr ? ",\n" : "\n",
-                             zxv_repeat(zx(" "), depth + 1 + (repr ? 6 : 0)));
-  return zx_join("[", py_join(join, parts), "]");
-}
-
 static Value np_format(Value op, Value args) {
   Value kw;
   int n = py_split_args(args, &kw);
@@ -218,14 +197,14 @@ static Value np_format(Value op, Value args) {
                          zx_number(py_arg(args, n, 1, kw, "precision", zx(15))),
                          zx_equal(op, "format_float_scientific"));
   }
-  Value a = np_as_array(x), dims = np_dims(a), data = zx_get(a, "_data");
-  int p = 0, repr = zx_equal(op, "array_repr"),
-      precision = zx_number(
-          py_arg(args, n, 2, kw, "precision", zx_get(np_print_options, "precision"))),
-      floating = np_kind(np_dtype_name(a)) == 'f';
-  Value sep = py_arg(args, n, 4, kw, "separator", zx(repr ? ", " : " "));
-  Value text = zx_length(dims)
-                   ? np_render(data, dims, 0, &p, repr, floating, precision, sep)
-                   : zx_text(zx_get(data, 0));
-  return repr ? zx_join("array(", text, ")") : text;
+  Value a = np_as_array(x), gap = py_arg(args, n, 4, kw, "separator", zx_null());
+  int places = zx_number(
+      py_arg(args, n, 2, kw, "precision", zx_get(np_print_options, "precision")));
+  if (zx_equal(op, "array_repr")) {
+    return np_repr_with(a, zx(", "), places);
+  }
+  if (!zx_length(np_dims(a))) {
+    return np_str(a, zx_null());
+  }
+  return np_array_text(a, py_absent(gap) ? zx(" ") : gap, 0, 0, places);
 }

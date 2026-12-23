@@ -67,7 +67,11 @@ static Value np_histogram(Value op, Value args) {
     if (zx_length(e) < 2) {
       py_throw("ValueError", "too few edges");
     }
-    zx_set(edges, j, np_vector(e));
+    Value given = (multi || two) && zxv_is_array(bins) ? zx_get(bins, j) : bins;
+    zx_set(edges, j,
+           np_vector_of(e, zxv_is_array(given) || np_is_array(given)
+                               ? np_dtype_name(np_as_array(given))
+                               : zx("float64")));
     zx_set(cols, j, col);
     zx_set(dims, j, zx_length(e) - 1);
   }
@@ -100,7 +104,8 @@ static Value np_histogram(Value op, Value args) {
       zx_set(out, pos, np_at(out, pos) + (py_absent(weights) ? 1 : np_at(weights, i)));
     }
   }
-  Value result = np_make(out, py_tuple_from_array(dims), zx("float64"));
+  Value result = np_make(out, py_tuple_from_array(dims),
+                         zx(two || multi || !py_absent(weights) ? "float64" : "int64"));
   return py_tuple_from_array(two ? zx_list(result, zx_get(edges, 0), zx_get(edges, 1))
                                  : zx_list(result, multi ? edges : zx_get(edges, 0)));
 }
@@ -234,7 +239,7 @@ static Value np_numeric(Value op, Value args) {
       int k = np_dim(data, i);
       zx_set(out, k, np_at(out, k) + (py_absent(weights) ? 1 : np_at(weights, i)));
     }
-    return np_vector(out);
+    return np_vector_of(out, zx(py_absent(weights) ? "int64" : "float64"));
   }
   if (zx_equal(op, "packbits") || zx_equal(op, "unpackbits")) {
     int pack = zx_equal(op, "packbits"),
@@ -340,7 +345,7 @@ static Value np_numeric(Value op, Value args) {
       if (!py_absent(y)) {
         data = py_list_concat(data, np_flat(y));
       }
-      return np_vector(data);
+      return np_vector_of(data, np_dtype_name(a));
     }
     return np_make(data,
                    py_tuple_from_array(np_splice_shape(s, axis, 1, zx_list(width))),
@@ -361,7 +366,7 @@ static Value np_numeric(Value op, Value args) {
       sum += delta * (np_at(data, k) + np_at(data, k - stride)) * 0.5;
     }
     if (!zx_length(shape)) {
-      return zx(sum);
+      return np_scalar(zx("float64"), zx(sum));
     }
     zx_set(out, i, sum);
   }

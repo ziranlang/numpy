@@ -31,12 +31,6 @@ static int np_normalize(int i, int n) {
   return i;
 }
 
-static void np_writeable(Value a) {
-  if (zx_truth(zx_get(a, "_readonly"))) {
-    py_throw("ValueError", "assignment destination is read-only");
-  }
-}
-
 static Value np_positions(Value dims, int i) {
   Value coords = zx_array();
   for (int j = zx_length(dims) - 1; j >= 0; j--) {
@@ -54,7 +48,7 @@ static Value np_columns(Value rows, int n) {
     for (int i = 0; i < zx_length(rows); i++) {
       zx_set(data, i, zx_get(zx_get(rows, i), j));
     }
-    zx_set(cols, j, np_vector(data));
+    zx_set(cols, j, np_vector_of(data, zx("int64")));
   }
   return py_tuple_from_array(cols);
 }
@@ -82,11 +76,19 @@ static Value np_grids(Value op, Value args) {
     for (int k = 0; k < rank; k++) {
       zx_set(shape, k, k == j ? np_dim(dims, k) : 1);
     }
-    Value axis = np_make(zx_get(values, i), py_tuple_from_array(shape), zx("int64"));
-    zx_set(result, i, outer ? axis : np_bcast_to(axis, dims));
+    Value axis =
+        np_make(zx_get(values, i), py_tuple_from_array(shape),
+                indices ? zx("int64") : np_dtype_name(np_as_array(zx_get(args, i))));
+    zx_set(result, i,
+           outer ? axis : np_array_query(zx("copy"), zx_list(np_bcast_to(axis, dims))));
   }
   return indices ? np_join_arrays(zx("stack"), zx_list(result))
                  : py_tuple_from_array(result);
+}
+
+/* Anything of the type NAME, to find a common type with more values. */
+static Value np_like(Value name) {
+  return np_make(zx_array(), zx_list(0), name);
 }
 
 static Value np_indexing(Value op, Value args) {
@@ -112,7 +114,7 @@ static Value np_indexing(Value op, Value args) {
     if (zxv_starts_with(op, zx("diag"))) {
       int rank = from ? zx_length(shape) : py_absent(y) ? 2 : zx_number(y);
       for (int i = 0; i < rank; i++) {
-        zx_set(out, i, np_vector(np_range(n)));
+        zx_set(out, i, np_vector_of(np_range(n), zx("int64")));
       }
       return py_tuple_from_array(out);
     }
@@ -184,11 +186,11 @@ static Value np_indexing(Value op, Value args) {
       }
     }
     if (flat) {
-      return np_vector(out);
+      return np_vector_of(out, zx("int64"));
     }
     if (zx_equal(op, "argwhere")) {
-      return np_make(np_flat(out), py_tuple_from_array(zx_list(zx_length(out), rank)),
-                     zx("int64"));
+      return np_make(np_from_nested(out, &s),
+                     py_tuple_from_array(zx_list(zx_length(out), rank)), zx("int64"));
     }
     return np_columns(out, rank);
   }
@@ -206,14 +208,14 @@ static Value np_indexing(Value op, Value args) {
     }
     Value vals = np_flat(y);
     for (int i = 0; i < width && zx_length(vals); i++) {
-      zx_set(data, i * step, zx_get(vals, i % zx_length(vals)));
+      np_put(a, i * step, zx_get(vals, i % zx_length(vals)));
     }
     return zx_null();
   }
   if (zx_equal(op, "choose") || select || zx_equal(op, "piecewise")) {
     int choose = zx_equal(op, "choose");
     Value conds = select ? x : y, values = select || choose ? y : z, vs = zx_array(),
-          cs = zx_array();
+          cs = zx_array(), type = zx_null();
     int count = zx_length(conds);
     for (int i = 0; i < zx_length(values); i++) {
       Value v = np_operand(zx_get(values, i));
@@ -227,6 +229,22 @@ static Value np_indexing(Value op, Value args) {
         s = np_broadcast_shape(s, np_dims(c));
       }
     }
+    for (int i = 0; i < zx_length(vs); i++) {
+      Value v = zx_get(vs, i);
+      if (!zx_equal(zxv_typeof(v), "function")) {
+        type = py_absent(type) ? v : np_like(np_pair_type(type, v));
+      }
+    }
+    if (select) {
+      Value other = py_absent(z) ? zx(0) : z;
+      type = py_absent(type) ? other : np_like(np_pair_type(type, other));
+    }
+    if (!select && !choose) {
+      type = a;
+    }
+    dtype = py_absent(type)     ? zx("float64")
+            : np_is_array(type) ? np_dtype_name(type)
+                                : np_leaf_type(type);
     int length = np_shape_size(s);
     for (int i = 0; i < length; i++) {
       int j = -1;
@@ -246,9 +264,10 @@ static Value np_indexing(Value op, Value args) {
                   : select && !py_absent(z)          ? z
                   : !select && zx_length(vs) > count ? zx_get(vs, count)
                                                      : zx(0);
-      zx_set(out, i,
-             zx_equal(zxv_typeof(val), "function") ? zx_call(val, zx_get(data, i))
-                                                   : np_element(val, s, i));
+      Value item = zx_equal(zxv_typeof(val), "function")
+                       ? zx_call(val, np_scalar(dtype, zx_get(data, i)))
+                       : np_element(val, s, i);
+      zxv_append(out, np_cast_one(dtype, item));
     }
     return np_make(out, s, dtype);
   }
@@ -264,8 +283,7 @@ static Value np_indexing(Value op, Value args) {
     }
     for (int i = 0; i < n; i++) {
       if (copy || zx_truth(zx_get(mask, i))) {
-        zx_set(data, i,
-               np_cast_one(dtype, zx_get(vals, (place ? p : i) % zx_length(vals))));
+        np_put(a, i, zx_get(vals, (place ? p : i) % zx_length(vals)));
         p++;
       }
     }
@@ -284,7 +302,7 @@ static Value np_indexing(Value op, Value args) {
         r--;
       }
     }
-    return np_vector(zxv_range(data, l, r - l));
+    return np_vector_of(zxv_range(data, l, r - l), dtype);
   }
   int insert = zx_equal(op, "insert"), del = zx_equal(op, "delete"),
       put = zx_equal(op, "put") || zx_equal(op, "put_along_axis"),
@@ -348,12 +366,12 @@ static Value np_indexing(Value op, Value args) {
       py_throw("IndexError", "index out of bounds");
     }
     if (put) {
-      zx_set(data, at, zx_get(vals, i % zx_length(vals)));
+      np_put(a, at, zx_get(vals, i % zx_length(vals)));
     } else {
       zx_set(out, i, zx_get(data, at));
     }
   }
   return put                 ? zx_null()
-         : !zx_length(shape) ? zx_get(out, 0)
+         : !zx_length(shape) ? np_scalar(dtype, zx_get(out, 0))
                              : np_make(out, py_tuple_from_array(shape), dtype);
 }

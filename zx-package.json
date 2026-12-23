@@ -25,8 +25,9 @@
   },
   "hosts": {
     "include": [
-      "numpy_dates.h",
       "numpy_callable.h",
+      "numpy_dates.h",
+      "numpy_elementwise.h",
       "numpy_index.h",
       "numpy_io.h",
       "numpy_io_binary.h",
@@ -42,14 +43,18 @@
       "numpy_linalg_tensor.h",
       "numpy_methods.h",
       "numpy_numeric.h",
+      "numpy_operators.h",
       "numpy_options.h",
       "numpy_order.h",
       "numpy_poly.h",
       "numpy_reduce.h",
+      "numpy_reduce_base.h",
       "numpy_shape.h",
       "numpy_signal.h",
+      "numpy_text.h",
       "numpy_types.h",
       "numpy_ufunc.h",
+      "numpy_view.h",
       "py_numpy.h"
     ]
   },

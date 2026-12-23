@@ -42,7 +42,8 @@ static Value np_ordering(Value op, Value args) {
     int size = np_shape_size(shape);
     for (int i = 0; i < size; i++) {
       Value l = np_element(a, shape, i), r = np_element(b, shape, i);
-      if (!zx_equal(l, r) && !(nan && isnan(zx_number(l)) && isnan(zx_number(r)))) {
+      if (!zx_equal(l, r) &&
+          !(zxv_is_number(l) && nan && isnan(zx_number(l)) && isnan(zx_number(r)))) {
         return zx_bool(0);
       }
     }
@@ -85,7 +86,7 @@ static Value np_ordering(Value op, Value args) {
       }
       idx = np_gather(idx, np_order(np_gather(key, idx)));
     }
-    return np_vector(idx);
+    return np_vector_of(idx, zx("int64"));
   }
   if (zxv_ends_with(op, zx("sort")) || zxv_ends_with(op, zx("partition")) ||
       zx_equal(op, "sort_complex")) {
@@ -94,6 +95,8 @@ static Value np_ordering(Value op, Value args) {
     Value ax = py_arg(args, argc, partition ? 2 : 1, kw, "axis", zx(-1));
     if (py_absent(ax)) {
       s = zx_list(n);
+    } else if (!zx_length(s)) {
+      py_throw("AxisError", "axis -1 is out of bounds for array of dimension 0");
     }
     int axis = py_absent(ax) ? 0 : np_axis(zx_number(ax), zx_length(s)),
         width = np_dim(s, axis), step = np_stride(s, axis);
@@ -132,15 +135,16 @@ static Value np_ordering(Value op, Value args) {
   int m = 0;
   for (int i = 0; i < zx_length(idx);) {
     int start = i, mask = 0, k = np_dim(idx, i);
-    double val = np_at(all, k);
+    Value val = zx_get(all, k);
     do {
       int pos = np_dim(idx, i);
       mask |= pos < n ? 1 : 2;
       zx_set(inv, pos, m);
       i++;
-    } while (i < zx_length(idx) && (np_at(all, np_dim(idx, i)) == val ||
-                                    (isnan(val) && isnan(np_at(all, np_dim(idx, i))) &&
-                                     zx_equal(op, "unique"))));
+    } while (i < zx_length(idx) &&
+             (zx_equal(zx_get(all, np_dim(idx, i)), val) ||
+              (isnan(zx_number(val)) && zxv_is_number(val) &&
+               isnan(np_at(all, np_dim(idx, i))) && zx_equal(op, "unique"))));
     if (unique || zx_equal(op, "union1d") ||
         (zx_equal(op, "intersect1d") && mask == 3) ||
         (zx_equal(op, "setxor1d") && mask != 3) ||
@@ -150,7 +154,9 @@ static Value np_ordering(Value op, Value args) {
       zx_set(out, m++, zx_get(all, k));
     }
   }
-  Value values = np_vector(out);
+  Value values = np_vector_of(
+      out, unique ? np_dtype_name(a)
+                  : np_promote(np_dtype_name(a), np_dtype_name(np_as_array(y))));
   if (!unique || zx_equal(op, "unique_values")) {
     return values;
   }
@@ -158,25 +164,25 @@ static Value np_ordering(Value op, Value args) {
   if (zx_equal(op, "unique")) {
     Value tuple = zx_list(values);
     if (zx_truth(py_arg(args, argc, 1, kw, "return_index", zx_bool(0)))) {
-      zxv_append(tuple, np_vector(first));
+      zxv_append(tuple, np_vector_of(first, zx("int64")));
     }
     if (zx_truth(py_arg(args, argc, 2, kw, "return_inverse", zx_bool(0)))) {
       zxv_append(tuple, inverse);
     }
     if (zx_truth(py_arg(args, argc, 3, kw, "return_counts", zx_bool(0)))) {
-      zxv_append(tuple, np_vector(counts));
+      zxv_append(tuple, np_vector_of(counts, zx("int64")));
     }
     return zx_length(tuple) == 1 ? values : py_tuple_from_array(tuple);
   }
   Value result = zx_props("values", values);
   if (!zx_equal(op, "unique_inverse")) {
-    zx_set(result, "counts", np_vector(counts));
+    zx_set(result, "counts", np_vector_of(counts, zx("int64")));
   }
   if (!zx_equal(op, "unique_counts")) {
     zx_set(result, "inverse_indices", inverse);
   }
   if (zx_equal(op, "unique_all")) {
-    zx_set(result, "indices", np_vector(first));
+    zx_set(result, "indices", np_vector_of(first, zx("int64")));
   }
   return result;
 }

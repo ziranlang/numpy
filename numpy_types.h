@@ -1,3 +1,5 @@
+#include "../bytes/ieee754.h"
+
 /* Type identifiers are shared by callable scalar constructors, dtype queries,
  * and the data conversions performed by array, asarray and astype. */
 static const char *const np_aliases[][2] = {{"bool", "bool"},
@@ -63,9 +65,12 @@ static Value np_dtype_name(Value value) {
         return name;
       }
     }
-    Value name = zx_get(value, "name");
+    Value name = zx_get(value, "__name__");
+    if (!zxv_is_string(name)) {
+      name = zx_get(value, "name");
+    }
     if (zxv_is_string(name)) {
-      return name;
+      return np_dtype_name(name);
     }
     if (np_is_number(value)) {
       return zx(py_is_float(value) ? "float64" : "int64");
@@ -140,7 +145,32 @@ static int np_kind(Value name) {
 
 static Value np_dtype_text(Value self, Value args) {
   (void)args;
-  return zx_get(self, "name");
+  Value name = zx_get(self, "name");
+  return np_kind(name) == 'U' ? zx_get(self, "str") : name;
+}
+
+static Value np_dtype_repr(Value self, Value args) {
+  int object = zx_equal(zx_get(self, "name"), "object");
+  return zx_join("dtype('", object ? zx("O") : np_dtype_text(self, args), "')");
+}
+
+static Value np_dtype_equal(Value context, Value args) {
+  Value other = zx_get(args, 0);
+  int same = !py_absent(other) && !zxv_is_number(other) && !zxv_is_array(other) &&
+             zx_equal(zx_get(zx_get(context, 0), "name"), np_dtype_name(other));
+  return zx_bool(same == zx_truth(zx_get(context, 1)));
+}
+
+/* The characters of the longest text, as "<U5", and the bytes they take. */
+static int np_text_width(Value type, Value data, int width) {
+  for (int i = 0; i < zx_length(data); i++) {
+    Value v = zx_get(data, i);
+    int n = zxv_is_string(v) ? zx_length(v) : 0;
+    width = n > width ? n : width;
+  }
+  zx_set(type, "str", zx_join("<U", np_int_text(width)));
+  zx_set(type, "itemsize", 4 * width);
+  return 4 * width;
 }
 
 static Value np_descriptor(Value val) {
@@ -152,7 +182,24 @@ static Value np_descriptor(Value val) {
                      zx_join(size > 1 ? "<" : "|", code, zx_text(zx(size))), "type",
                      zx_get(np_constructors, name));
   zx_set(d, "__str__", zxv_bind(np_dtype_text, d));
+  zx_set(d, "__repr__", zxv_bind(np_dtype_repr, d));
+  zx_set(d, "__eq__", zxv_bind(np_dtype_equal, zx_list(d, 1)));
+  zx_set(d, "__ne__", zxv_bind(np_dtype_equal, zx_list(d, 0)));
   return d;
+}
+
+/* X rounded to a float type of fewer bytes. */
+static double np_narrow(Value name, double x) {
+  int bytes = np_dtype_bytes(name);
+  if (bytes == 4) {
+    return (float)x;
+  }
+  if (bytes == 2 && isfinite(x)) {
+    uint8_t half[2];
+    ziran_pack_float(half, x, 2);
+    return ziran_unpack_float(half, 2);
+  }
+  return x;
 }
 
 static Value np_cast_one(Value name, Value x) {
@@ -164,9 +211,15 @@ static Value np_cast_one(Value name, Value x) {
     return x;
   }
   if (k == 'U') {
-    return zx_text(x);
+    return zxv_is_string(x) ? x : np_scalar_text(x, np_leaf_type(x));
+  }
+  if (k == 'c') {
+    return np_complex_value(np_complex(x));
   }
   double v = zx_number(x);
+  if (!isfinite(v) && (k == 'i' || k == 'u')) {
+    return zx(k == 'i' && np_dtype_bytes(name) == 8 ? -9223372036854775808.0 : 0);
+  }
   if (k == 'i' || k == 'u') {
     int bits = np_dtype_bytes(name) * 8;
     if (bits <= 0) {
@@ -185,13 +238,18 @@ static Value np_cast_one(Value name, Value x) {
       }
     }
   }
-  if (k == 'c') {
-    return zx_props("real", v, "imag", 0);
+  return zx(k == 'f' ? np_narrow(name, v) : v == 0 ? 0 : v);
+}
+
+/* The value V, whose type NAME can hold, as an element of that type. */
+static Value np_fit(Value name, Value v) {
+  int k = np_kind(name);
+  if (k == 'O' || k == 'V' || k == 'S' ||
+      (k != 'b' && k != 'c' && k != 'U' && zxv_is_number(v) &&
+       np_dtype_bytes(name) == 8)) {
+    return v;
   }
-  if (zx_equal(name, "float32")) {
-    v = (float)v;
-  }
-  return zx(v);
+  return np_cast_one(name, v);
 }
 
 static Value np_scalar_ctor(Value name, Value args) {
@@ -206,7 +264,7 @@ static Value np_scalar_ctor(Value name, Value args) {
   if (zxv_is_array(v) || np_is_array(v)) {
     return np_typed_array(v, name, 2);
   }
-  return np_cast_one(name, v);
+  return np_scalar(name, np_cast_one(name, v));
 }
 
 static Value np_type_ctor(const char *name) {
@@ -284,6 +342,12 @@ static int np_subtype(Value name, Value kind) {
 
 static Value np_promote(Value a, Value b) {
   int x = np_kind(a), y = np_kind(b), n = np_dtype_bytes(a), m = np_dtype_bytes(b);
+  if (x == 'O' || y == 'O' || x == 'V' || y == 'V') {
+    return zx("object");
+  }
+  if (x == 'U' || y == 'U' || x == 'S' || y == 'S') {
+    return x == 'U' || y == 'U' ? zx("str") : zx("bytes");
+  }
   if (x == 'b') {
     return b;
   }
@@ -424,7 +488,9 @@ static const char *np_infer_leaf(Value v) {
   }
   if (zxv_is_number(v)) {
     double x = zxv_as_number(v);
-    return floor(x) == x && fabs(x) < 4503599627370496.0 ? "int64" : "float64";
+    return floor(x) == x && (np_in_python() || fabs(x) < 4503599627370496.0)
+               ? "int64"
+               : "float64";
   }
   if (zxv_equal(zxv_typeof(v), zxv_string("boolean"))) {
     return "bool";
@@ -473,6 +539,23 @@ static const char *np_infer_dtype(Value data) {
   return out ? out : "float64";
 }
 
+/* The common type of the arrays and values in a nested list. */
+static Value np_nested_type(Value v, Value found) {
+  if (np_is_array(v)) {
+    return py_absent(found) ? np_dtype_name(v) : np_promote(found, np_dtype_name(v));
+  }
+  const char *leaf = np_infer_leaf(v);
+  if (leaf || py_absent(v) || zxv_is_string(v)) {
+    Value name = zx(leaf ? leaf : "object");
+    return py_absent(found) ? name : np_promote(found, name);
+  }
+  Value items = py_to_array(v);
+  for (int i = 0; i < zx_length(items); i++) {
+    found = np_nested_type(zx_get(items, i), found);
+  }
+  return found;
+}
+
 /* copy_mode: 0 = reuse when possible (copy None), 1 = never copy (False),
  * 2 = always copy (True / np.array default). */
 static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
@@ -496,16 +579,32 @@ static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
   }
   Value shape;
   Value data = np_read_nested(obj, &shape);
-  Value name = py_absent(dtype)
-                   ? (np_is_array(obj) ? np_dtype_name(obj) : zx(np_infer_dtype(data)))
-                   : np_dtype_name(dtype);
-  np_plain_data(data);
-  if (!py_absent(dtype)) {
-    for (int i = 0; i < zx_length(data); i++) {
-      zx_set(data, i, np_cast_one(name, zx_get(data, i)));
+  Value from = np_nested_type(obj, zx_null());
+  Value name = !py_absent(dtype) ? np_dtype_name(dtype)
+               : py_absent(from) ? zx("float64")
+                                 : from;
+  int text = np_kind(name) == 'U', least = 0;
+  for (int i = 0; i < zx_length(data); i++) {
+    Value v = zx_get(data, i);
+    if (text && !zxv_is_string(v)) {
+      int kind = np_kind(np_is_array(obj) ? from : np_leaf_type(v)),
+          room = kind == 'f'   ? 32
+                 : kind == 'b' ? 5
+                               : 21;
+      least = room > least ? room : least;
     }
+    v = text && !zxv_is_string(v) && zxv_is_number(np_plain(v))
+            ? np_scalar_text(np_plain(v), np_is_array(obj) ? from : np_leaf_type(v))
+        : py_absent(dtype) ? np_fit(name, np_plain(v))
+                           : np_cast_one(name, np_plain(v));
+    zx_set(data, i, v);
   }
-  return np_make(data, shape, name);
+  Value out = np_make(data, shape, name);
+  if (least) {
+    /* NumPy leaves room for the longest number of the type. */
+    np_text_width(zx_get(out, "dtype"), data, least);
+  }
+  return out;
 }
 
 static Value np_array_query(Value op, Value args) {
@@ -531,9 +630,14 @@ static Value np_array_query(Value op, Value args) {
     return zx_bool(zx_truth(zx_get(a, "_fortran")) && zx_length(shape) > 1);
   }
   if (zxv_ends_with(op, zx("_like"))) {
-    Value fill = zx_equal(op, "full_like") ? zx_get(args, 1)
-                                           : zx(zx_equal(op, "ones_like") ? 1 : 0);
-    return np_fill_ctor(zx(2), zx_list(shape, fill, np_dtype_name(a)));
+    int full = zx_equal(op, "full_like");
+    Value fill = full ? py_require_arg(args, n, 1, kw, "fill_value")
+                      : zx(zx_equal(op, "ones_like") ? 1 : 0);
+    if (full) {
+      y = py_arg(args, n, 2, kw, "dtype", zx_null());
+    }
+    return np_fill_ctor(
+        zx(2), zx_list(shape, fill, np_dtype_name(py_absent(y) ? np_as_array(a) : y)));
   }
   Value out =
       np_typed_array(x, y,
