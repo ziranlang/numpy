@@ -45,6 +45,7 @@ static void np_writeable(Value a);
 #include "numpy_options.h"
 #include "numpy_callable.h"
 #include "numpy_operators.h"
+#include "numpy_scalars.h"
 
 static zx_value np_array(zx_value ctx, zx_value args) {
   zx_value kw;
@@ -357,8 +358,8 @@ static void zx_module_init(void) {
   zxv_export("polyval", zxv_bind(np_polynomial, zx("polyval")));
   zxv_export("roots", zxv_bind(np_polynomial, zx("roots")));
   zxv_export("polynomial", np_poly_namespace());
-  zxv_export("datetime64", zxv_bind(np_dates, zx("datetime64")));
-  zxv_export("timedelta64", zxv_bind(np_dates, zx("timedelta64")));
+  zxv_export("datetime64", np_date_type("datetime64"));
+  zxv_export("timedelta64", np_date_type("timedelta64"));
   zxv_export("datetime_data", zxv_bind(np_dates, zx("datetime_data")));
   zxv_export("datetime_as_string", zxv_bind(np_dates, zx("datetime_as_string")));
   zxv_export("isnat", zxv_bind(np_dates, zx("isnat")));
@@ -590,6 +591,7 @@ static void zx_module_init(void) {
   zxv_export("bytes_", np_type_ctor("bytes"));
   zxv_export("str_", np_type_ctor("str"));
   zxv_export("void", np_type_ctor("void"));
+  zxv_export("record", np_type_ctor("record"));
   zxv_export("integer", np_type_ctor("integer"));
   zxv_export("unsignedinteger", np_type_ctor("unsignedinteger"));
   zxv_export("signedinteger", np_type_ctor("signedinteger"));

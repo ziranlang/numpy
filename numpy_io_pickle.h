@@ -102,6 +102,56 @@ static Value nio_pstring(NioPickle *p, Value bytes) {
   return bytes;
 }
 
+static Value nio_pickle_dtype(NioPickle *p, Value input) {
+  int read = p->read;
+  nio_literal(p, "cnumpy\ndtype\n");
+  nio_memo(p);
+  Value descr = read ? zx("") : nio_descriptor(nio_name(input));
+  Value code = nio_text(nio_pstring(p, nio_utf8(zxv_units_after(descr, 1))));
+  nio_opcode(p, 137);
+  nio_opcode(p, 136);
+  nio_opcode(p, 135);
+  nio_memo(p);
+  nio_opcode(p, 'R');
+  nio_memo(p);
+  nio_opcode(p, '(');
+  if (nio_pint(p, 3) != 3) {
+    nio_bad_pickle();
+  }
+  Value order = nio_text(nio_pstring(p, nio_utf8(zxv_units(descr, 0, 1))));
+  nio_literal(p, "NNN");
+  if (nio_pint(p, -1) != -1 || nio_pint(p, -1) != -1 || nio_pint(p, 0) != 0) {
+    nio_bad_pickle();
+  }
+  nio_opcode(p, 't');
+  nio_memo(p);
+  nio_opcode(p, 'b');
+  return zx_join(order, code);
+}
+
+/* A scalar reduction stores (dtype, raw bytes), without ndarray shape or state. */
+static Value nio_pickle_scalar(Value input) {
+  NioPickle state = {zx_array(), 0, 0, 0};
+  NioPickle *p = &state;
+  nio_opcode(p, 128);
+  nio_opcode(p, 2);
+  nio_literal(p, "cnumpy._core.multiarray\nscalar\n");
+  nio_memo(p);
+  nio_pickle_dtype(p, input);
+  nio_literal(p, "c_codecs\nencode\n");
+  nio_memo(p);
+  nio_pstring(p, nio_raw(input));
+  nio_pstring(p, nio_utf8(zx("latin1")));
+  for (int i = 0; i < 2; i++) {
+    nio_opcode(p, 134);
+    nio_memo(p);
+    nio_opcode(p, 'R');
+    nio_memo(p);
+  }
+  nio_opcode(p, '.');
+  return zxv_new_bytes(p->bytes);
+}
+
 static Value nio_pickled_array(Value input, int read) {
   NioPickle state = {read ? input : zx_array(), read, 0, 0};
   NioPickle *p = &state;
@@ -161,28 +211,7 @@ static Value nio_pickled_array(Value input, int read) {
     nio_opcode(p, marked ? 't' : 132 + rank);
     nio_memo(p);
   }
-  nio_literal(p, "cnumpy\ndtype\n");
-  nio_memo(p);
-  Value descr = read ? zx("") : nio_descriptor(nio_name(input));
-  Value code = nio_text(nio_pstring(p, nio_utf8(zxv_units_after(descr, 1))));
-  nio_opcode(p, 137);
-  nio_opcode(p, 136);
-  nio_opcode(p, 135);
-  nio_memo(p);
-  nio_opcode(p, 'R');
-  nio_memo(p);
-  nio_opcode(p, '(');
-  if (nio_pint(p, 3) != 3) {
-    nio_bad_pickle();
-  }
-  Value order = nio_text(nio_pstring(p, nio_utf8(zxv_units(descr, 0, 1))));
-  nio_literal(p, "NNN");
-  if (nio_pint(p, -1) != -1 || nio_pint(p, -1) != -1 || nio_pint(p, 0) != 0) {
-    nio_bad_pickle();
-  }
-  nio_opcode(p, 't');
-  nio_memo(p);
-  nio_opcode(p, 'b');
+  Value dtype = nio_pickle_dtype(p, input);
   int fortran = read && nio_peek(p) == 136;
   nio_opcode(p, fortran ? 136 : 137);
   Value raw = read ? zx_null() : nio_raw(input);
@@ -215,7 +244,6 @@ static Value nio_pickled_array(Value input, int read) {
   if (!read) {
     return zxv_new_bytes(p->bytes);
   }
-  Value dtype = zx_join(order, code);
   if (nio_mul(nio_count(shape), np_dtype_bytes(nio_name(dtype))) != zx_length(raw)) {
     nio_bad_pickle();
   }

@@ -45,6 +45,7 @@ static const char *const np_aliases[][2] = {{"bool", "bool"},
                                             {"str_", "str"},
                                             {"void", "void"}};
 static Value np_constructors;
+static void np_bind_scalar_members(Value fn, Value name);
 
 static Value np_dtype_name(Value value) {
   if (py_absent(value)) {
@@ -254,7 +255,8 @@ static Value np_fit(Value name, Value v) {
 
 static Value np_scalar_ctor(Value name, Value args) {
   Value v = zx_length(args) ? zx_get(args, 0) : zx(0);
-  if (zx_equal(name, "bytes") && zxv_is_array(v)) {
+  if ((zx_equal(name, "bytes") || zx_equal(name, "record") || zx_equal(name, "void")) &&
+      (zxv_is_array(v) || py_is_bytes(v))) {
     size_t n;
     uint8_t *buf = py_bytes_data(v, &n);
     Value out = py_make_bytes(buf, n);
@@ -275,6 +277,7 @@ static Value np_type_ctor(const char *name) {
   if (py_absent(fn)) {
     fn = zxv_bind(np_scalar_ctor, zx(name));
     zx_set(np_constructors, name, fn);
+    np_bind_scalar_members(fn, zx(name));
   }
   return fn;
 }

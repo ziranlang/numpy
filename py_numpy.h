@@ -212,6 +212,8 @@ static zx_value np_len(zx_value self, zx_value args) {
   return zxv_get(shape, zxv_number(0));
 }
 
+static const char *np_infer_leaf(Value v);
+
 /* The flat values as they came, so that a dtype can still tell 1.0 from 1. */
 static zx_value np_read_nested(zx_value val, zx_value *shape_out) {
   zx_value data = zxv_array();
@@ -223,8 +225,7 @@ static zx_value np_read_nested(zx_value val, zx_value *shape_out) {
     }
     return data;
   }
-  if (np_is_number(val) || zxv_is_string(val) ||
-      zxv_equal(zxv_typeof(val), zxv_string("boolean"))) {
+  if (np_infer_leaf(val)) {
     *shape_out = py_tuple_from_array(zxv_array());
     return zxv_list(val);
   }
