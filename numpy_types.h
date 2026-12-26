@@ -254,6 +254,21 @@ static Value np_dtype_descr(Value self, Value args) {
   return zx_list(py_tuple_from_array(zx_list("", zx_get(self, "str"))));
 }
 
+static Value np_type_ctor(const char *name);
+
+/* A dtype can need its scalar class even without a direct import of it. */
+static Value np_descriptor_type(Value name) {
+  Value ctor = zx_get(np_constructors, name);
+  if (py_absent(ctor)) {
+    for (size_t i = 0; i < sizeof(np_aliases) / sizeof(*np_aliases); i++) {
+      if (zx_equal(name, np_aliases[i][1])) {
+        return np_type_ctor(np_aliases[i][1]);
+      }
+    }
+  }
+  return ctor;
+}
+
 static Value np_descriptor(Value val) {
   Value name = np_dtype_name(val);
   int size = np_dtype_bytes(name);
@@ -261,7 +276,7 @@ static Value np_descriptor(Value val) {
   Value d = zx_props("name", name, "kind", zx(code), "itemsize", size, "isnative",
                      zx_bool(1), "byteorder", size > 1 ? "=" : "|", "str",
                      zx_join(size > 1 ? "<" : "|", code, zx_text(zx(size))), "type",
-                     zx_get(np_constructors, name));
+                     np_descriptor_type(name));
   /* NumPy 2 type numbers and ABI characters for the homogeneous dtypes. */
   int k = code[0];
   int num = k == 'b'               ? 0

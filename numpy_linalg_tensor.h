@@ -185,12 +185,51 @@ static void la_rank(int n) {
   }
 }
 
+/* A rectangular array of primitive numbers already has the representation
+ * used by the linear algebra kernels. Flatten it without constructing an
+ * intermediate ndarray and installing all its methods. */
+static int la_numeric_matrix(LaTensor *t, Value rows) {
+  if (!zxv_is_array(rows) || !zx_length(rows) ||
+      !py_absent(zx_get(rows, "__array__"))) {
+    return 0;
+  }
+  Value first = la_get(rows, 0);
+  if (!zxv_is_array(first)) {
+    return 0;
+  }
+  int m = zx_length(rows), n = zx_length(first);
+  Value data = zx_array();
+  for (int i = 0; i < m; i++) {
+    Value row = la_get(rows, i);
+    if (!zxv_is_array(row) || zx_length(row) != n) {
+      return 0;
+    }
+    for (int j = 0; j < n; j++) {
+      Value x = la_get(row, j);
+      if (!zxv_is_number(x)) {
+        return 0;
+      }
+      zxv_append(data, x);
+    }
+  }
+  t->data = data;
+  t->rank = 2;
+  t->size = la_mul(m, n);
+  t->dim[0] = m;
+  t->dim[1] = t->step[0] = n;
+  t->step[1] = 1;
+  return 1;
+}
+
 static void la_read(LaTensor *t, zx_value value) {
   value = np_plain(value);
   if (zxv_is_number(value) || la_is_complex(value)) {
     t->rank = 0;
     t->size = 1;
     t->data = zxv_list(value);
+    return;
+  }
+  if (la_numeric_matrix(t, value)) {
     return;
   }
   zx_value arr = np_as_array(value), shape = zxv_get(arr, zxv_string("shape"));
