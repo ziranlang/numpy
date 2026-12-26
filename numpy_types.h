@@ -174,6 +174,41 @@ static int np_text_width(Value type, Value data, int width) {
   return 4 * width;
 }
 
+static Value np_descriptor(Value val);
+
+static Value np_dtype_order(Value self, Value args) {
+  Value order = zx_get(args, 0), old = zx_get(self, "byteorder");
+  int c = py_absent(order) ? 'S' : zx_char_code(order, 0);
+  if (c == 's' || c == 'S') {
+    c = zx_equal(old, ">") ? '<' : '>';
+  } else if (c == 'l' || c == 'L') {
+    c = '<';
+  } else if (c == 'b' || c == 'B') {
+    c = '>';
+  } else if (c == 'n' || c == 'N') {
+    c = '=';
+  } else if (c == 'i' || c == 'I') {
+    c = '|';
+  }
+  if (c != '<' && c != '>' && c != '=' && c != '|') {
+    py_throw("ValueError", "invalid byte order");
+  }
+  if (zx_equal(old, "|") || c == '|') {
+    return self;
+  }
+  Value result = np_descriptor(zx_get(self, "name")), text = zx_get(self, "str");
+  zx_set(result, "byteorder", c == '>' ? ">" : c == '<' ? "<" : "=");
+  zx_set(result, "isnative", zx_bool(c != '>'));
+  zx_set(result, "str",
+         zx_join(c == '>' ? ">" : "<", zxv_units(text, 1, zx_length(text) - 1)));
+  return result;
+}
+
+static Value np_dtype_descr(Value self, Value args) {
+  (void)args;
+  return zx_list(py_tuple_from_array(zx_list("", zx_get(self, "str"))));
+}
+
 static Value np_descriptor(Value val) {
   Value name = np_dtype_name(val);
   int size = np_dtype_bytes(name);
@@ -182,6 +217,48 @@ static Value np_descriptor(Value val) {
                      zx_bool(1), "byteorder", size > 1 ? "=" : "|", "str",
                      zx_join(size > 1 ? "<" : "|", code, zx_text(zx(size))), "type",
                      zx_get(np_constructors, name));
+  /* NumPy 2 type numbers and ABI characters for the homogeneous dtypes. */
+  int k = code[0];
+  int num = k == 'b'               ? 0
+            : k == 'i' || k == 'u' ? (size == 1   ? 1
+                                      : size == 2 ? 3
+                                      : size == 4 ? 5
+                                                  : 7) +
+                                         (k == 'u')
+            : k == 'f' ? (size == 2   ? 23
+                          : size == 4 ? 11
+                          : size == 8 ? 12
+                                      : 13)
+            : k == 'c' ? (size == 8    ? 14
+                          : size == 16 ? 15
+                                       : 16)
+            : k == 'O' ? 17
+            : k == 'S' ? 18
+            : k == 'U' ? 19
+            : k == 'V' ? 20
+            : k == 'd' ? 21
+                       : 22;
+  char symbol[2] = {"?bBhHiIlLqQfdgFDGOSUVMme"[num], 0};
+  if (k == 'O' || k == 'U') {
+    zx_set(d, "byteorder", k == 'O' ? "|" : "=");
+    zx_set(d, "str", k == 'O' ? "|O" : "<U0");
+  }
+  zx_set(d, "char", zx(symbol));
+  zx_set(d, "num", num);
+  zx_set(d, "alignment", k == 'c' ? size / 2 : k == 'U' ? 4 : size ? size : 1);
+  zx_set(d, "flags", k == 'O' ? 63 : k == 'U' ? 8 : 0);
+  zx_set(d, "hasobject", zx_bool(k == 'O'));
+  zx_set(d, "isalignedstruct", zx_bool(0));
+  zx_set(d, "isbuiltin", num == 21 || num == 22 ? 0 : 1);
+  zx_set(d, "ndim", 0);
+  zx_set(d, "shape", py_tuple_from_array(zx_array()));
+  zx_set(d, "fields", zx_null());
+  zx_set(d, "names", zx_null());
+  zx_set(d, "metadata", zx_null());
+  zx_set(d, "subdtype", zx_null());
+  zx_set(d, "base", d);
+  zxv_define_property(d, zx("descr"), zx_props("get", zxv_bind(np_dtype_descr, d)));
+  zx_set(d, "newbyteorder", zxv_bind(np_dtype_order, d));
   zx_set(d, "__str__", zxv_bind(np_dtype_text, d));
   zx_set(d, "__repr__", zxv_bind(np_dtype_repr, d));
   zx_set(d, "__eq__", zxv_bind(np_dtype_equal, zx_list(d, 1)));
@@ -610,6 +687,8 @@ static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
   return out;
 }
 
+static Value np_matrix_member(Value ctx, Value args);
+
 static Value np_array_query(Value op, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
@@ -659,9 +738,21 @@ static Value np_array_query(Value op, Value args) {
   if (zx_equal(op, "asfortranarray")) {
     zx_set(out, "_fortran", zx_bool(1));
   }
-  if ((zx_equal(op, "asmatrix") || zx_equal(op, "matrix")) &&
-      zx_length(zx_get(out, "shape")) == 1) {
-    out = np_reshape_m(out, zx_list(1, zx_get(out, "size")));
+  if (zx_equal(op, "asmatrix") || zx_equal(op, "matrix")) {
+    int ndim = zx_length(zx_get(out, "shape"));
+    if (ndim > 2) {
+      py_throw("ValueError", "matrix must be 2-dimensional");
+    }
+    out = np_reshape_m(out, ndim < 2 ? zx_list(1, zx_get(out, "size"))
+                                     : zx_list(zx_get(out, "shape")));
+    const char *const keys[] = {"A", "A1", "H", "I", "T"};
+    for (int i = 0; i < 5; i++) {
+      Value fn = zxv_bind(np_matrix_member, zx_list(out, i));
+      zx_set(out, zx_join("get", keys[i]), fn);
+      if (i < 4) {
+        zxv_define_property(out, zx(keys[i]), zx_props("get", fn));
+      }
+    }
   }
   return out;
 }

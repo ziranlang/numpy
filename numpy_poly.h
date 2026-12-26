@@ -36,6 +36,18 @@ static Value np_poly_trim(Value a) {
   return zxv_range(a, i, zx_length(a) - i);
 }
 
+static Value np_polynomial(Value op, Value args);
+
+static Value np_poly_member(Value context, Value args) {
+  Value op = zx_get(context, 0), coeff = zx_get(context, 1),
+        variable = zx_get(context, 2);
+  Value result = np_polynomial(op, py_list_concat(zx_list(coeff), args));
+  if (zx_equal(op, "roots")) {
+    return result;
+  }
+  return np_polynomial(zx("poly1d"), zx_list(result, zx_bool(0), variable));
+}
+
 static Value np_polynomial(Value op, Value args) {
   Value kw;
   int argc = py_split_args(args, &kw);
@@ -105,10 +117,19 @@ static Value np_polynomial(Value op, Value args) {
     }
     Value coeff = np_vector_of(a, type);
     int order = zx_length(a) - 1;
-    return zx_props("c", coeff, "coef", coeff, "coeffs", coeff, "coefficients", coeff,
-                    "order", order, "o", order, "variable",
-                    py_arg(args, argc, 2, kw, "variable", zx("x")), "__call__",
-                    zxv_bind(np_poly_call, coeff));
+    Value polynomial = zx_props(
+        "c", coeff, "coef", coeff, "coeffs", coeff, "coefficients", coeff, "order",
+        order, "o", order, "variable", py_arg(args, argc, 2, kw, "variable", zx("x")),
+        "__call__", zxv_bind(np_poly_call, coeff));
+    Value variable = zx_get(polynomial, "variable");
+    Value roots = zxv_bind(np_poly_member, zx_list("roots", coeff, variable));
+    zxv_define_property(polynomial, zx("r"), zx_props("get", roots));
+    zxv_define_property(polynomial, zx("roots"), zx_props("get", roots));
+    zx_set(polynomial, "deriv",
+           zxv_bind(np_poly_member, zx_list("polyder", coeff, variable)));
+    zx_set(polynomial, "integ",
+           zxv_bind(np_poly_member, zx_list("polyint", coeff, variable)));
+    return polynomial;
   }
   if (zx_equal(op, "polyint") || zx_equal(op, "polyder")) {
     int integral = zx_equal(op, "polyint"),

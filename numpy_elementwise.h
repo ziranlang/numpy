@@ -318,6 +318,8 @@ static Value np_elementwise(Value mode, Value args) {
 static Value np_ufun(Value fn, int nin, Value identity) {
   zxv_set(fn, zxv_string("nin"), zxv_number(nin));
   zxv_set(fn, zxv_string("nout"), zxv_number(1));
+  zx_set(fn, "nargs", nin + 1);
+  zx_set(fn, "signature", zx_null());
   zxv_set(fn, zxv_string("identity"), py_absent(identity) ? zx_null() : identity);
   return fn;
 }

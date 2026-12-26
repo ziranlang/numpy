@@ -47,6 +47,24 @@ static void np_writeable(Value a);
 #include "numpy_operators.h"
 #include "numpy_scalars.h"
 
+static Value np_matrix_member(Value ctx, Value args) {
+  (void)args;
+  Value a = zx_get(ctx, 0), shape = np_dims(a);
+  switch ((int)zx_number(zx_get(ctx, 1))) {
+  case 0:
+    return np_reshape_m(a, zx_list(shape));
+  case 1:
+    return np_layout(zx("ravel"), zx_list(a));
+  case 2:
+    return np_layout(zx("transpose"), zx_list(zx_method(a, "conjugate")));
+  case 3:
+    return np_dim(shape, 0) == np_dim(shape, 1) ? la_square(zx(LA_INV), zx_list(a))
+                                                : la_spectral(zx(LA_PINV), zx_list(a));
+  default:
+    return np_layout(zx("transpose"), zx_list(a));
+  }
+}
+
 static zx_value np_array(zx_value ctx, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);

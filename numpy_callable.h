@@ -915,6 +915,21 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
   zx_set(out, "_f_index", zx_bool(findex));
   zx_set(out, "_current", 0);
   zx_set(out, "_finished", zx_bool(!count));
+  Value types = zx_array();
+  int needs_api = 0;
+  for (int i = 0; i < zx_length(operands); i++) {
+    Value type = zx_get(zx_get(operands, i), "dtype");
+    zxv_append(types, type);
+    needs_api |= zx_truth(zx_get(type, "hasobject"));
+  }
+  zx_set(out, "dtypes", py_tuple_from_array(types));
+  zx_set(out, "iterrange", py_tuple_from_array(zx_list(0, count)));
+  zx_set(out, "has_delayed_bufalloc", zx_bool(0)); /* No buffered mode. */
+  zx_set(out, "iterationneedsapi", zx_bool(needs_api));
+  if (multi) {
+    zx_set(out, "shape", py_tuple_from_array(py_list_copy(shape)));
+    zx_set(out, "ndim", zx_length(shape));
+  }
   zx_set(out, "itersize", count);
   zx_set(out, "nop", zx_length(operands));
   zx_set(out, "operands", py_tuple_from_array(operands));
