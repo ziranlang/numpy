@@ -159,7 +159,9 @@ static Value nio_pickled_array(Value input, int read) {
   nio_opcode(p, 2);
   nio_literal(p, "cnumpy._core.multiarray\n_reconstruct\n");
   nio_memo(p);
-  nio_literal(p, "cnumpy\nndarray\n");
+  nio_literal(p, "cnumpy");
+  int rec = read ? nio_peek(p) == '.' : zx_truth(zx_get(input, "_recarray"));
+  nio_literal(p, rec ? ".rec\nrecarray\n" : "\nndarray\n");
   nio_memo(p);
   if (nio_pint(p, 0) != 0) {
     nio_bad_pickle();
@@ -247,7 +249,8 @@ static Value nio_pickled_array(Value input, int read) {
   if (nio_mul(nio_count(shape), np_dtype_bytes(nio_name(dtype))) != zx_length(raw)) {
     nio_bad_pickle();
   }
-  return nio_array(raw, 0, shape, dtype, fortran);
+  Value a = nio_array(raw, 0, shape, dtype, fortran);
+  return rec ? np_rec_attach(a, zx_get(a, "dtype")) : a;
 }
 
 static Value nio_pickle(Value arr) {

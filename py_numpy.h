@@ -337,7 +337,19 @@ static zx_value np_flatten_m(zx_value self, zx_value args) {
 
 /* NumPy 2.x keeps these names as descriptors which fail on instance access.
  * Put them on the common representation, including linalg-produced arrays. */
-static zx_value np_removed_attribute(zx_value name, zx_value args) {
+static zx_value np_removed_attribute(zx_value context, zx_value args) {
+  zx_value self = zxv_get(context, zxv_number(0)),
+           name = zxv_get(context, zxv_number(1));
+  if (zxv_truth(zxv_get(self, zxv_string("_recarray")))) {
+    py_throw_val(
+        "AttributeError",
+        zxv_join_items(zxv_list(zxv_string("recarray has no attribute "), name),
+                       zxv_string("")));
+  }
+  if (zxv_equal(name, zxv_string("ptp")) &&
+      zxv_truth(zxv_get(self, zxv_string("_matrix_ptp")))) {
+    return zxv_get(self, zxv_string("_matrix_ptp"));
+  }
   (void)args;
   if (zxv_equal(name, zxv_string("itemset"))) {
     py_throw("AttributeError", "`itemset` was removed from the ndarray class in "
@@ -399,8 +411,9 @@ static zx_value np_make(zx_value data, zx_value shape, zx_value dtype) {
   for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); i++) {
     zx_value name = zxv_string(removed[i]);
     zxv_define_property(obj, name,
-                        zxv_record("get", zxv_bind(np_removed_attribute, name), "set",
-                                   zxv_bind(np_readonly_attribute, name)));
+                        zxv_record("get",
+                                   zxv_bind(np_removed_attribute, zxv_list(obj, name)),
+                                   "set", zxv_bind(np_readonly_attribute, name)));
   }
   zxv_set(obj, zxv_string("tolist"), zxv_bind(np_tolist, obj));
   zxv_set(obj, zxv_string("reshape"), zxv_bind(np_reshape_m, obj));

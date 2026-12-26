@@ -332,6 +332,13 @@ static Value np_fit(Value name, Value v) {
 
 static Value np_scalar_ctor(Value name, Value args) {
   Value v = zx_length(args) ? zx_get(args, 0) : zx(0);
+  if (zx_equal(name, "record") && zxv_is_number(v)) {
+    double width = zx_number(v);
+    if (width < 0 || width > 2147483647 || floor(width) != width) {
+      py_throw("ValueError", "invalid record size");
+    }
+    return zxv_new_bytes(v);
+  }
   if ((zx_equal(name, "bytes") || zx_equal(name, "record") || zx_equal(name, "void")) &&
       (zxv_is_array(v) || py_is_bytes(v))) {
     size_t n;
@@ -688,6 +695,7 @@ static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
 }
 
 static Value np_matrix_member(Value ctx, Value args);
+static Value np_matrix_ptp(Value a, Value args);
 
 static Value np_array_query(Value op, Value args) {
   Value kw;
@@ -745,6 +753,7 @@ static Value np_array_query(Value op, Value args) {
     }
     out = np_reshape_m(out, ndim < 2 ? zx_list(1, zx_get(out, "size"))
                                      : zx_list(zx_get(out, "shape")));
+    zx_set(out, "_matrix_ptp", zxv_bind(np_matrix_ptp, out));
     const char *const keys[] = {"A", "A1", "H", "I", "T"};
     for (int i = 0; i < 5; i++) {
       Value fn = zxv_bind(np_matrix_member, zx_list(out, i));

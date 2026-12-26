@@ -2,6 +2,16 @@
  * "_root" is that data and "_at" their positions. Reading its "_data" gathers them, so
  * code that writes into gathered data stores it back with np_store. */
 
+static Value np_rec_attach(Value a, Value dtype);
+static Value np_rec_field(Value a, Value args);
+static Value np_rec_scalar(Value a, int index);
+static Value np_rec_copy(Value a, Value rows, Value shape);
+static Value np_rec_row(Value dtype, Value row);
+
+static int np_structured(Value a) {
+  return zx_truth(zx_get(a, "_records"));
+}
+
 static void np_lock(Value a) {
   zx_set(a, "_readonly", zx_bool(1));
   zx_set(zx_get(a, "flags"), "writeable", zx_bool(0));
@@ -16,7 +26,8 @@ static Value np_gathered(Value view, Value args) {
   Value root = zx_get(view, "_root"), at = zx_get(view, "_at"), out = zx_array();
   int n = zx_length(at);
   for (int i = 0; i < n; i++) {
-    zxv_append(out, zx_get(root, zx_get(at, i)));
+    Value row = zx_get(root, zx_get(at, i)), col = zx_get(view, "_column");
+    zxv_append(out, py_absent(col) ? row : zx_get(row, col));
   }
   return out;
 }
@@ -33,9 +44,10 @@ static Value np_view(Value a, Value at, Value shape) {
     }
     at = places;
   }
-  Value parts = zx_props("_root", root, "_at", at);
+  Value parts = zx_props("_root", root, "_at", at, "_column", zx_get(a, "_column"));
   Value view = np_make(np_gathered(parts, zx_null()), py_tuple_from_array(shape),
                        np_dtype_name(a));
+  zx_set(view, "_column", zx_get(a, "_column"));
   zx_set(view, "_root", root);
   zx_set(view, "_at", at);
   zxv_define_property(view, zx("_data"), zx_props("get", zxv_bind(np_gathered, parts)));
@@ -44,24 +56,35 @@ static Value np_view(Value a, Value at, Value shape) {
   if (zx_truth(zx_get(a, "_readonly"))) {
     np_lock(view);
   }
-  return view;
+  return zx_truth(zx_get(a, "_recarray")) ? np_rec_attach(view, zx_get(a, "dtype"))
+                                          : view;
+}
+
+static void np_view_write(Value a, Value index, Value value) {
+  Value root = zx_get(a, "_root"), col = zx_get(a, "_column");
+  if (py_absent(col)) {
+    zx_set(root, index, value);
+  } else {
+    zx_set(zx_get(root, index), col, value);
+  }
 }
 
 /* DATA was read from A and changed. */
 static void np_store(Value a, Value data) {
   if (np_is_view(a)) {
-    Value root = zx_get(a, "_root"), at = zx_get(a, "_at");
+    Value at = zx_get(a, "_at");
     int n = zx_length(at);
     for (int i = 0; i < n; i++) {
-      zx_set(root, zx_get(at, i), zx_get(data, i));
+      np_view_write(a, zx_get(at, i), zx_get(data, i));
     }
   }
 }
 
 static Value np_put(Value a, int offset, Value value) {
-  value = np_cast_one(np_dtype_name(a), value);
+  value = np_structured(a) ? np_rec_row(zx_get(a, "dtype"), value)
+                           : np_cast_one(np_dtype_name(a), value);
   if (np_is_view(a)) {
-    zx_set(zx_get(a, "_root"), zx_get(zx_get(a, "_at"), offset), value);
+    np_view_write(a, zx_get(zx_get(a, "_at"), offset), value);
   } else {
     zx_set(zx_get(a, "_data"), offset, value);
   }
@@ -324,8 +347,17 @@ static Value np_select(Value a, Value key, Value *shape, int *copies) {
 
 static Value np_getitem(Value self, Value args) {
   Value key = zx_get(args, 0), shape = np_dims(self);
+  if (np_structured(self) && zxv_is_string(key)) {
+    return np_rec_field(self, args);
+  }
   if (zxv_is_number(key) && !py_is_float(key) && zx_length(shape) == 1) {
     int k = np_place(zx_number(key), np_dim(shape, 0), 0);
+    if (np_structured(self)) {
+      return np_rec_scalar(self, k);
+    }
+    if (!py_absent(zx_get(self, "_column"))) {
+      return np_scalar(np_dtype_name(self), zx_get(zx_get(self, "_data"), k));
+    }
     Value value = np_is_view(self)
                       ? zx_get(zx_get(self, "_root"), zx_get(zx_get(self, "_at"), k))
                       : zx_get(zx_get(self, "_data"), k);
@@ -334,6 +366,9 @@ static Value np_getitem(Value self, Value args) {
   int copies;
   Value at = np_select(self, key, &shape, &copies);
   if (!zx_length(shape) && !copies) {
+    if (np_structured(self)) {
+      return np_rec_scalar(self, np_dim(at, 0));
+    }
     return np_scalar(np_dtype_name(self),
                      zx_get(zx_get(np_view(self, at, shape), "_data"), 0));
   }
@@ -343,6 +378,9 @@ static Value np_getitem(Value self, Value args) {
   Value data = zx_get(self, "_data"), out = zx_array();
   for (int i = 0; i < zx_length(at); i++) {
     zxv_append(out, zx_get(data, zx_get(at, i)));
+  }
+  if (np_structured(self)) {
+    return np_rec_copy(self, out, shape);
   }
   return np_make(out, py_tuple_from_array(shape), np_dtype_name(self));
 }
@@ -363,7 +401,21 @@ static Value np_setitem(Value self, Value args) {
   np_writeable(self);
   Value shape, value = zx_get(args, 1), dtype = np_dtype_name(self);
   int copies;
+  if (np_structured(self) && zxv_is_string(zx_get(args, 0))) {
+    return np_rec_field(self, args);
+  }
   Value at = np_select(self, zx_get(args, 0), &shape, &copies);
+  if (np_structured(self)) {
+    Value rows = np_structured(value) ? zx_get(value, "_data") : value;
+    int many = zxv_is_array(rows) && zxv_is_array(zx_get(rows, 0));
+    if (many && zx_length(rows) != zx_length(at)) {
+      py_throw("ValueError", "record count mismatch");
+    }
+    for (int i = 0; i < zx_length(at); i++) {
+      np_put(self, np_dim(at, i), many ? zx_get(rows, i) : rows);
+    }
+    return zx_null();
+  }
   Value source = np_settled(np_typed_array(value, zx_null(), 0)),
         from = np_dims(source);
   int n = zx_length(at), extra = zx_length(from) - zx_length(shape), fits = 1;
@@ -410,8 +462,9 @@ static Value np_iter(Value self, Value args) {
         dtype = np_dtype_name(self);
   int n = np_dim(shape, 0);
   for (int i = 0; i < n; i++) {
-    zxv_append(rows, py_absent(data) ? np_getitem(self, zx_list(i))
-                                     : np_scalar(dtype, zx_get(data, i)));
+    zxv_append(rows, py_absent(data) || np_structured(self)
+                         ? np_getitem(self, zx_list(i))
+                         : np_scalar(dtype, zx_get(data, i)));
   }
   return py_list_iterator(rows);
 }
@@ -433,5 +486,5 @@ static Value np_reshaped(Value a, Value shape) {
   if (zx_truth(zx_get(a, "_readonly"))) {
     np_lock(b);
   }
-  return b;
+  return zx_truth(zx_get(a, "_recarray")) ? np_rec_attach(b, zx_get(a, "dtype")) : b;
 }

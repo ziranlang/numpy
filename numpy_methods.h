@@ -88,6 +88,17 @@ static void np_attach_operators(Value a);
 
 static Value np_io_method(Value arr, Value op, Value args);
 
+static Value np_matrix_ptp(Value a, Value args) {
+  Value kw;
+  int argc = py_split_args(args, &kw);
+  Value axis = py_arg(args, argc, 0, kw, "axis", zx_null());
+  Value result = np_reduce_axis(zx("ptp"), py_list_concat(zx_list(a), args));
+  if (py_absent(axis) || !np_is_array(result) || zx_length(np_dims(result)) != 1) {
+    return result;
+  }
+  return np_expand(result, np_axis(zx_number(axis), 2));
+}
+
 static Value np_method(Value ctx, Value args) {
   Value a = zx_get(ctx, 0), op = zx_get(ctx, 1), all = py_list_concat(zx_list(a), args),
         s = np_dims(a), data = zx_get(a, "_data"), name = np_dtype_name(a),
@@ -260,19 +271,27 @@ static Value np_method(Value ctx, Value args) {
     np_writeable(a);
     Value dims = np_parse_shape(zx_length(args) == 1 ? x : args);
     int size = np_shape_size(dims);
-    if (!py_absent(zx_get(a, "base"))) {
+    if (size != n && !py_absent(zx_get(a, "base"))) {
       py_throw("ValueError", "cannot resize a view");
     }
     if (size < n) {
       zxv_splice(data, size, n - size, zx_undefined());
     }
     for (int i = n; i < size; i++) {
-      zx_set(data, i, 0);
+      zx_set(data, i, np_structured(a) ? np_rec_row(zx_get(a, "dtype"), zx(0)) : zx(0));
     }
     zx_set(a, "shape", dims);
     zx_set(a, "size", size);
     zx_set(a, "ndim", zx_length(dims));
+    Value dtype = zx_get(a, "dtype"), base = zx_get(a, "base");
     np_attach(a, name);
+    if (!py_absent(base)) {
+      zx_set(a, "base", base);
+      zx_set(zx_get(a, "flags"), "owndata", zx_bool(0));
+    }
+    if (zx_truth(zx_get(a, "_recarray"))) {
+      np_rec_attach(a, dtype);
+    }
     return zx_null();
   }
   return np_reduce_axis(op, all);
@@ -328,3 +347,5 @@ static void np_attach(Value a, Value dtype) {
   }
   np_attach_operators(a);
 }
+
+#include "numpy_records.h"
