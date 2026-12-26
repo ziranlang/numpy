@@ -197,18 +197,8 @@ static Value np_storage_method(Value op, Value type, Value v, Value rest, int da
       for (int j = 0; j < width; j++) {
         zx_set(bytes, offset + j, buf[j]);
       }
-      Value types = zx_get(zx_get(v, "dtype"), "_types");
-      for (int col = 0, pos = 0; col < zx_length(types); col++) {
-        Value field = zx_get(types, col);
-        int size = np_word_size(field);
-        if (pos < offset + width && pos + size > offset) {
-          for (int j = 0; j < size; j++) {
-            buf[j] = zx_number(zx_get(bytes, pos + j));
-          }
-          zx_set(row, col, np_unpack(buf, field));
-        }
-        pos += size;
-      }
+      np_put(zx_get(v, "base"), zx_number(zx_get(v, "_index")),
+             np_rec_decode(bytes, 0, zx_get(v, "dtype")));
       return zx_null();
     }
     return np_tolist(nio_array(bytes, offset, py_tuple_from_array(zx_array()), to, 0),

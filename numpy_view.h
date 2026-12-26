@@ -2,6 +2,8 @@
  * "_root" is that data and "_at" their positions. Reading its "_data" gathers them, so
  * code that writes into gathered data stores it back with np_store. */
 
+static Value np_rec_access(Value projection, Value data, int index, int write,
+                           Value value);
 static Value np_rec_attach(Value a, Value dtype);
 static Value np_rec_field(Value a, Value args);
 static Value np_rec_scalar(Value a, int index);
@@ -24,10 +26,14 @@ static int np_is_view(Value a) {
 static Value np_gathered(Value view, Value args) {
   (void)args;
   Value root = zx_get(view, "_root"), at = zx_get(view, "_at"), out = zx_array();
-  int n = zx_length(at);
-  for (int i = 0; i < n; i++) {
-    Value row = zx_get(root, zx_get(at, i)), col = zx_get(view, "_column");
-    zxv_append(out, py_absent(col) ? row : zx_get(row, col));
+  Value col = zx_get(view, "_column");
+  if (!py_absent(col)) {
+    root = zx_get(zx_get(col, "parent"), "_data");
+  }
+  for (int i = 0; i < zx_length(at); i++) {
+    int index = np_dim(at, i);
+    zxv_append(out, py_absent(col) ? zx_get(root, index)
+                                   : np_rec_access(col, root, index, 0, zx_null()));
   }
   return out;
 }
@@ -47,6 +53,11 @@ static Value np_view(Value a, Value at, Value shape) {
   Value parts = zx_props("_root", root, "_at", at, "_column", zx_get(a, "_column"));
   Value view = np_make(np_gathered(parts, zx_null()), py_tuple_from_array(shape),
                        np_dtype_name(a));
+  if (!py_absent(zx_get(a, "_column"))) {
+    zx_set(view, "dtype", zx_get(a, "dtype"));
+    zx_set(view, "itemsize", zx_get(a, "itemsize"));
+    zx_set(view, "nbytes", zx_length(at) * zx_number(zx_get(a, "itemsize")));
+  }
   zx_set(view, "_column", zx_get(a, "_column"));
   zx_set(view, "_root", root);
   zx_set(view, "_at", at);
@@ -65,7 +76,8 @@ static void np_view_write(Value a, Value index, Value value) {
   if (py_absent(col)) {
     zx_set(root, index, value);
   } else {
-    zx_set(zx_get(root, index), col, value);
+    np_rec_access(col, zx_get(zx_get(col, "parent"), "_data"), zx_number(index), 1,
+                  value);
   }
 }
 
@@ -107,7 +119,8 @@ static int np_overlap(Value a, Value b) {
   Value left = np_is_view(a) ? zx_get(a, "_root") : zx_get(a, "_data"),
         right = np_is_view(b) ? zx_get(b, "_root") : zx_get(b, "_data");
   Value x = zx_get(a, "_column"), y = zx_get(b, "_column");
-  if (!py_absent(x) && !py_absent(y) && !zx_equal(x, y)) {
+  if (!py_absent(x) && !py_absent(y) && !zx_equal(zx_get(x, "col"), zx_get(y, "col")) &&
+      zx_number(zx_get(x, "col")) >= 0 && zx_number(zx_get(y, "col")) >= 0) {
     return 0;
   }
   if (!zx_equal(left, right) || !zx_length(left)) {
@@ -364,7 +377,11 @@ static Value np_getitem(Value self, Value args) {
                       ? zx_get(zx_get(self, "_root"), zx_get(zx_get(self, "_at"), k))
                       : zx_get(zx_get(self, "_data"), k);
     Value col = zx_get(self, "_column");
-    return np_scalar(np_dtype_name(self), py_absent(col) ? value : zx_get(value, col));
+    return np_scalar(np_dtype_name(self),
+                     py_absent(col)
+                         ? value
+                         : np_rec_access(col, zx_get(zx_get(col, "parent"), "_data"),
+                                         np_dim(zx_get(self, "_at"), k), 0, zx_null()));
   }
   int copies;
   Value at = np_select(self, key, &shape, &copies);

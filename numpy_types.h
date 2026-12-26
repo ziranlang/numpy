@@ -204,14 +204,50 @@ static Value np_dtype_order(Value self, Value args) {
   return result;
 }
 
+static Value np_rec_dtype(Value specs, Value names, Value columns);
+static Value np_rec_layout(Value specs, Value names, Value columns, Value titles,
+                           int aligned, Value order, int depth);
+static Value np_rec_leaf(Value spec, Value order, int depth);
+static Value np_rec_ctor(Value op, Value args);
+static Value np_rec_reinterpret(Value a, Value d);
+
+static int np_rec_spec(Value d) {
+  return !py_absent(d) && (zxv_is_array(d) || py_is_map(d) ||
+                           (!zxv_is_string(d) && (!py_absent(zx_get(d, "_types")) ||
+                                                  !py_absent(zx_get(d, "formats")))) ||
+                           (zxv_is_string(d) && zx_length(py_split(d, zx(","))) > 1));
+}
+
 static Value np_dtype_descr(Value self, Value args) {
   (void)args;
   Value names = zx_get(self, "names");
   if (!py_absent(names)) {
     Value fields = zx_get(self, "fields"), out = zx_array();
+    int end = 0;
     for (int j = 0; j < zx_length(names); j++) {
-      Value key = zx_get(names, j), field = zx_get(zx_get(fields, key), 0);
-      zxv_append(out, py_tuple_from_array(zx_list(key, zx_get(field, "str"))));
+      Value key = zx_get(names, j), entry = zx_get(fields, key),
+            field = zx_get(entry, 0);
+      int offset = zx_number(zx_get(entry, 1));
+      if (offset < end) {
+        py_throw("ValueError",
+                 "dtype.descr is not defined for overlapping or out-of-order fields");
+      }
+      if (offset > end) {
+        zxv_append(out, py_tuple_from_array(
+                            zx_list("", zx_join("|V", np_int_text(offset - end)))));
+      }
+      if (zx_length(entry) > 2) {
+        key = py_tuple_from_array(zx_list(zx_get(entry, 2), key));
+      }
+      zxv_append(out, py_tuple_from_array(zx_list(key, py_absent(zx_get(field, "names"))
+                                                           ? zx_get(field, "str")
+                                                           : zx_get(field, "descr"))));
+      end = offset + zx_number(zx_get(field, "itemsize"));
+    }
+    int trailing = zx_number(zx_get(self, "itemsize")) - end;
+    if (trailing > 0) {
+      zxv_append(
+          out, py_tuple_from_array(zx_list("", zx_join("|V", np_int_text(trailing)))));
     }
     return out;
   }
@@ -482,6 +518,13 @@ static Value np_promote(Value a, Value b) {
 
 static Value np_type_query(Value op, Value args) {
   Value x = zx_get(args, 0), y = zx_get(args, 1);
+  if (zx_equal(op, "dtype") && np_rec_spec(x)) {
+    Value kw;
+    int argc = py_split_args(args, &kw);
+    return np_rec_layout(x, zx_null(), zx_null(), zx_null(),
+                         zx_truth(py_arg(args, argc, 1, kw, "align", zx_bool(0))),
+                         zx_null(), 0);
+  }
   if (zx_equal(op, "isscalar")) {
     return zx_bool(!np_is_array(x) && !zxv_is_array(x) && !py_absent(x) &&
                    !py_is_map(x) &&
@@ -667,6 +710,9 @@ static Value np_nested_type(Value v, Value found) {
 /* copy_mode: 0 = reuse when possible (copy None), 1 = never copy (False),
  * 2 = always copy (True / np.array default). */
 static Value np_typed_array(Value obj, Value dtype, int copy_mode) {
+  if (np_rec_spec(dtype)) {
+    return np_rec_ctor(zx("array"), zx_list(obj, dtype));
+  }
   if (!np_is_array(obj) && zx_equal(zxv_typeof(zx_get(obj, "__array__")), "function")) {
     obj = zx_method(obj, "__array__", dtype);
     if (!np_is_array(obj)) {

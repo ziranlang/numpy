@@ -95,6 +95,13 @@ static zx_value np_fill_ctor(zx_value mode_v, zx_value args) {
   if (py_absent(dtype)) {
     dtype = mode == 2 ? np_nested_type(fill, zx_null()) : zx("float64");
   }
+  if (np_rec_spec(dtype)) {
+    Value records = np_rec_ctor(zx("recarray"), zx_list(shape, dtype));
+    if (mode != 0) {
+      zx_method(records, "fill", fill);
+    }
+    return records;
+  }
   zx_value name = np_dtype_name(dtype), data = zxv_array();
   size_t total = np_shape_size(shape);
   if (np_kind(name) == 'U' && mode == 0) {

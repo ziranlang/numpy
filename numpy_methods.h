@@ -44,8 +44,21 @@ static Value np_unpack(const uint8_t *buf, Value name) {
   return zx((double)u);
 }
 
+static int np_rec_width(Value d);
+static void np_rec_encode(Value bytes, int at, Value d, Value v, int swap);
+static int nio_mul(int a, int b);
+
 static Value np_bytes(Value a) {
   Value data = zx_get(a, "_data"), name = np_dtype_name(a);
+  if (!py_absent(zx_get(a, "_column"))) {
+    Value dtype = zx_get(a, "dtype");
+    int size = np_rec_width(dtype);
+    Value raw = zxv_new_bytes(zx(nio_mul(size, zx_length(data))));
+    for (int i = 0; i < zx_length(data); i++) {
+      np_rec_encode(raw, i * size, dtype, zx_get(data, i), 0);
+    }
+    return raw;
+  }
   int width = np_word_size(name), n = zx_length(data);
   if (n > 2147483647 / width) {
     py_throw("OverflowError", "array too large");
@@ -199,6 +212,12 @@ static Value np_method(Value ctx, Value args) {
     return zx_null();
   }
   if (zx_equal(op, "view")) {
+    if (np_rec_spec(x)) {
+      return np_rec_reinterpret(a, np_rec_dtype(x, zx_null(), zx_null()));
+    }
+    if (np_structured(a) && !py_absent(x) && !zx_truth(zx_get(x, "_recarray_type"))) {
+      return np_rec_reinterpret(a, np_rec_leaf(x, zx_null(), 0));
+    }
     if (!py_absent(x) && zx_truth(zx_get(x, "_recarray_type"))) {
       return np_rec_attach(np_view_shape(a, s), zx_get(a, "dtype"));
     }
