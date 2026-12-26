@@ -250,7 +250,65 @@ static Value np_scalar_member(Value ctx, Value args) {
   return result;
 }
 
+/* Python's shared string methods represent bytes by one code unit per byte. */
+static Value np_byte_units(Value v) {
+  if (!py_is_bytes(v)) {
+    return v;
+  }
+  Value units = zx_array();
+  for (int i = 0; i < zx_length(v); i++) {
+    zxv_append(units, zxv_char(zx_number(zx_get(v, i))));
+  }
+  return zxv_join_items(units, zx(""));
+}
+
+static Value np_units_bytes(Value v) {
+  if (zxv_is_array(v)) {
+    for (int i = 0; i < zx_length(v); i++) {
+      zx_set(v, i, np_units_bytes(zx_get(v, i)));
+    }
+    return v;
+  }
+  if (!zxv_is_string(v)) {
+    return v;
+  }
+  Value bytes = zxv_new_bytes(zx(zx_length(v)));
+  for (int i = 0; i < zx_length(v); i++) {
+    zx_set(bytes, i, zx_char_code(v, i));
+  }
+  return bytes;
+}
+
+static Value np_string_member(Value ctx, Value args) {
+  int binary = zx_truth(zx_get(ctx, 1));
+  Value self = py_require_arg(args, zx_length(args), 0, zx_null(), "self"),
+        rest = zx_array();
+  for (int i = 1; i < zx_length(args); i++) {
+    Value arg = zx_get(args, i);
+    zxv_append(rest, binary ? np_byte_units(arg) : arg);
+  }
+  Value fn = zxv_import("../python/string_methods.c", "method");
+  Value result = zx_call(fn, binary ? np_byte_units(self) : self, zx_get(ctx, 0), rest,
+                         zx_bool(binary));
+  return binary ? np_units_bytes(result) : result;
+}
+
 static void np_bind_scalar_members(Value fn, Value name) {
+  if (zx_equal(name, "bytes") || zx_equal(name, "str")) {
+    const char *const shared[] = {
+        "capitalize",   "center",   "count",   "endswith",  "expandtabs",
+        "find",         "index",    "isalnum", "isalpha",   "isascii",
+        "isdigit",      "islower",  "isspace", "istitle",   "isupper",
+        "ljust",        "lower",    "lstrip",  "partition", "removeprefix",
+        "removesuffix", "replace",  "rfind",   "rindex",    "rjust",
+        "rpartition",   "rsplit",   "rstrip",  "split",     "startswith",
+        "strip",        "swapcase", "title",   "upper",     "zfill"};
+    for (size_t i = 0; i < sizeof(shared) / sizeof(*shared); i++) {
+      Value key = zx(shared[i]);
+      zx_set(fn, key,
+             zxv_bind(np_string_member, zx_list(key, zx_equal(name, "bytes"))));
+    }
+  }
   const char *const properties[] = {
       "T",     "base", "data",     "device",  "dtype",        "flags",
       "flat",  "imag", "itemsize", "nbytes",  "ndim",         "real",
