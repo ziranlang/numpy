@@ -51,6 +51,9 @@ static Value np_ordering(Value op, Value args) {
   }
   if (zx_equal(op, "searchsorted") || zx_equal(op, "digitize")) {
     int digit = zx_equal(op, "digitize");
+    if (!digit && zx_length(s) != 1) {
+      py_throw("ValueError", "object too deep for desired array");
+    }
     Value keys = digit ? x : y, bins = digit ? np_flat(y) : data;
     int right = digit
                     ? !zx_truth(py_arg(args, argc, 2, kw, "right", zx_bool(0)))

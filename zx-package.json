@@ -48,6 +48,7 @@
       "numpy_options.h",
       "numpy_order.h",
       "numpy_poly.h",
+      "numpy_records.h",
       "numpy_reduce.h",
       "numpy_reduce_base.h",
       "numpy_scalars.h",

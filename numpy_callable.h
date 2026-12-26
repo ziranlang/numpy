@@ -314,7 +314,29 @@ static void np_nested_reset_children(Value parent) {
   }
 }
 
+static Value np_iteration_views(Value self, int flat) {
+  Value operands = zx_get(self, "_operands"), result = zx_array(),
+        shape = zx_get(self, "_shape");
+  int count = zx_number(zx_get(self, "_count"));
+  for (int i = 0; i < zx_length(operands); i++) {
+    Value operand = zx_get(operands, i), at = zx_array();
+    for (int k = 0; k < count; k++) {
+      zxv_append(at, zx_get(np_cursor_offsets(self, k), i));
+    }
+    Value view = np_view(operand, at, flat ? zx_list(count) : shape);
+    if (!zx_truth(zx_get(zx_get(self, "_writable"), i))) {
+      np_lock(view);
+    }
+    zxv_append(result, view);
+  }
+  return py_tuple_from_array(result);
+}
+
 static Value np_cursor_values(Value self, int index) {
+  if (zx_truth(zx_get(self, "_external"))) {
+    Value views = np_iteration_views(self, 1);
+    return zx_length(views) == 1 ? zx_get(views, 0) : views;
+  }
   Value operands = zx_get(self, "_operands"), values = zx_array(),
         writable = zx_get(self, "_writable"), offsets = np_cursor_offsets(self, index);
   int n = zx_length(operands);
@@ -372,7 +394,7 @@ static Value np_cursor_next(Value self, Value args) {
     result = np_cursor_values(self, i);
   }
   zx_set(self, "_current", i);
-  zx_set(self, "_index", i + 1);
+  zx_set(self, "_index", zx_truth(zx_get(self, "_external")) ? count : i + 1);
   return zx_props("done", zx_bool(0), "value", result);
 }
 
@@ -622,11 +644,16 @@ static Value np_flat_property(Value parent, Value args) {
   return self;
 }
 
+static Value np_nditer(Value mode, Value args);
+
 static Value np_nditer_property(Value context, Value args) {
   (void)args;
   Value self = zx_get(context, 0), key = zx_get(context, 1);
   if (zx_truth(zx_get(self, "_closed"))) {
     py_throw("ValueError", "Iterator is invalid");
+  }
+  if (zx_equal(key, "itviews")) {
+    return np_iteration_views(self, !zx_truth(zx_get(self, "has_multi_index")));
   }
   if (zx_equal(key, "finished")) {
     return zx_get(self, "_finished");
@@ -678,6 +705,69 @@ static Value np_nditer_method(Value context, Value args) {
   if (zx_equal(key, "__enter__")) {
     return self;
   }
+  if (zx_equal(key, "debug_print")) {
+    if (zx_length(args)) {
+      py_throw("TypeError", "nditer.debug_print() takes no arguments");
+    }
+    zxv_print(zx_join("nditer: operands=", zx_text(zx_get(self, "nop")),
+                      " size=", zx_text(zx_get(self, "itersize")),
+                      " index=", zx_text(zx_get(self, "_current"))));
+    return zx_null();
+  }
+  if (zx_equal(key, "copy")) {
+    Value copy = np_nditer(zx_get(self, "_mode_arg"), zx_get(self, "_args"));
+    const char *fields[] = {"_index",    "_current",  "_finished", "_shape",
+                            "_count",    "_operands", "_external", "itersize",
+                            "iterrange", "shape",     "ndim",      "has_multi_index"};
+    for (int j = 0; j < 12; j++) {
+      zx_set(copy, fields[j], zx_get(self, fields[j]));
+    }
+    return copy;
+  }
+  if (zx_equal(key, "remove_axis")) {
+    if (zx_truth(zx_get(self, "has_index"))) {
+      py_throw("RuntimeError",
+               "Iterator RemoveAxis may not be called on an index is being tracked");
+    }
+    if (!zx_truth(zx_get(self, "has_multi_index"))) {
+      py_throw("RuntimeError", "Iterator RemoveAxis requires a multi-index");
+    }
+    Value shape = zx_get(self, "_shape"), operands = zx_get(self, "_operands"),
+          reduced = zx_array();
+    int axis = np_axis(zx_number(zx_get(args, 0)), zx_length(shape));
+    Value dims = np_splice_shape(shape, axis, 1, zx_array());
+    int stride = np_stride(shape, axis), count = np_shape_size(dims);
+    for (int j = 0; j < zx_length(operands); j++) {
+      Value at = zx_array();
+      for (int i = 0; i < count; i++) {
+        int full = (i / stride) * stride * np_dim(shape, axis) + i % stride;
+        zxv_append(at, zx_get(np_cursor_offsets(self, full), j));
+      }
+      zxv_append(reduced, np_view(zx_get(operands, j), at, dims));
+    }
+    zx_set(self, "_operands", reduced);
+    zx_set(self, "_shape", dims);
+    zx_set(self, "shape", py_tuple_from_array(dims));
+    zx_set(self, "ndim", zx_length(dims));
+    zx_set(self, "itersize", count);
+    zx_set(self, "_count", count);
+    zx_set(self, "iterrange", py_tuple_from_array(zx_list(0, count)));
+    key = zx("reset");
+  }
+  if (zx_equal(key, "remove_multi_index") || zx_equal(key, "enable_external_loop")) {
+    if (zx_equal(key, "enable_external_loop")) {
+      if (zx_truth(zx_get(self, "has_index")) ||
+          zx_truth(zx_get(self, "has_multi_index"))) {
+        py_throw("ValueError",
+                 "Iterator flag EXTERNAL_LOOP cannot be used if an index is tracked");
+      }
+      zx_set(self, "_external", zx_bool(1));
+    }
+    zx_set(self, "has_multi_index", zx_bool(0));
+    zx_set(self, "ndim", 1);
+    zx_set(self, "shape", py_tuple_from_array(zx_list(zx_get(self, "_count"))));
+    key = zx("reset");
+  }
   if (zx_equal(key, "reset")) {
     zx_set(self, "_index", 0);
     zx_set(self, "_current", 0);
@@ -685,7 +775,9 @@ static Value np_nditer_method(Value context, Value args) {
     np_nested_reset_children(self);
     return zx_null();
   }
-  int current = zx_number(zx_get(self, "_current")) + 1;
+  int current = zx_truth(zx_get(self, "_external"))
+                    ? zx_number(zx_get(self, "_count"))
+                    : zx_number(zx_get(self, "_current")) + 1;
   int finished = zx_truth(zx_get(self, "_finished")) ||
                  current >= zx_number(zx_get(self, "_count"));
   zx_set(self, "_current", current);
@@ -709,6 +801,13 @@ static zx_value np_ndenumerate(zx_value mode, zx_value args) {
   zx_set(out, "_data", data);
   zx_set(out, "_type", np_dtype_name(arr));
   return out;
+}
+
+static Value np_ndincr(Value self, Value args) {
+  if (zx_truth(zx_get(np_cursor_next(self, args), "done"))) {
+    py_throw("StopIteration", "");
+  }
+  return zx_null();
 }
 
 static zx_value np_ndindex(zx_value mode, zx_value args) {
@@ -747,6 +846,7 @@ static zx_value np_ndindex(zx_value mode, zx_value args) {
     zx_set(coords, (int)i, 0);
   }
   Value out = np_cursor(0, shape, 0);
+  zx_set(out, "ndincr", zxv_bind(np_ndincr, out));
   zx_set(out, "_coords", coords);
   zx_set(out, "_finished", zx_bool(empty));
   return out;
@@ -909,6 +1009,8 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
     py_throw("ValueError", "Iteration of zero-sized operands is not enabled");
   }
   Value out = np_cursor(2, shape, count);
+  zx_set(out, "_args", args);
+  zx_set(out, "_mode_arg", mode);
   zx_set(out, "_operands", operands);
   zx_set(out, "_writable", writable);
   zx_set(out, "_fortran", zx_bool(zx_equal(order, "F")));
@@ -966,14 +1068,24 @@ static zx_value np_nditer(zx_value mode, zx_value args) {
     }
     zx_set(out, "_iteration_axes", axes);
   }
-  const char *properties[] = {"finished", "value", "iterindex", "index", "multi_index"};
-  for (int j = 0; j < 5; j++) {
+  const char *properties[] = {"finished", "value",       "iterindex",
+                              "index",    "multi_index", "itviews"};
+  for (int j = 0; j < 6; j++) {
     Value key = zx(properties[j]);
     zxv_define_property(
         out, key, zx_props("get", zxv_bind(np_nditer_property, zx_list(out, key))));
   }
-  const char *methods[] = {"reset", "close", "iternext", "__enter__", "__exit__"};
-  for (int j = 0; j < 5; j++) {
+  const char *methods[] = {"reset",
+                           "close",
+                           "iternext",
+                           "__enter__",
+                           "__exit__",
+                           "copy",
+                           "remove_axis",
+                           "remove_multi_index",
+                           "enable_external_loop",
+                           "debug_print"};
+  for (int j = 0; j < 10; j++) {
     Value key = zx(methods[j]);
     zx_set(out, key, zxv_bind(np_nditer_method, zx_list(out, key)));
   }

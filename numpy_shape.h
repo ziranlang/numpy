@@ -78,6 +78,34 @@ static Value np_bcast_to(Value a, Value shape) {
   return result;
 }
 
+static Value np_broadcast_step(Value self, Value args) {
+  (void)args;
+  int index = zx_number(zx_get(self, "index"));
+  if (index >= zx_number(zx_get(self, "size"))) {
+    return zx_props("done", zx_bool(1));
+  }
+  Value iters = zx_get(self, "iters"), row = zx_array();
+  for (int i = 0; i < zx_length(iters); i++) {
+    Value iter = zx_get(iters, i);
+    zx_set(iter, "_index", index);
+    zxv_append(row, zx_get(zx_method(iter, "next"), "value"));
+  }
+  zx_set(self, "index", index + 1);
+  return zx_props("done", zx_bool(0), "value", py_tuple_from_array(row));
+}
+
+static Value np_broadcast_reset(Value self, Value args) {
+  (void)args;
+  Value iters = zx_get(self, "iters");
+  for (int i = 0; i < zx_length(iters); i++) {
+    Value iter = zx_get(iters, i);
+    zx_set(iter, "_index", 0);
+    zx_set(iter, "_finished", zx_bool(0));
+  }
+  zx_set(self, "index", 0);
+  return zx_null();
+}
+
 static Value np_layout(Value op, Value args) {
   Value kw;
   int argc = py_split_args(args, &kw);
@@ -95,8 +123,19 @@ static Value np_layout(Value op, Value args) {
       return dims;
     }
     if (zx_equal(op, "broadcast")) {
-      return zx_props("shape", dims, "nd", zx_length(dims), "ndim", zx_length(dims),
-                      "size", np_shape_size(dims), "numiter", argc, "index", 0);
+      Value iters = zx_array();
+      for (int i = 0; i < argc; i++) {
+        Value original = np_as_array(zx_get(args, i));
+        Value flat = np_flat_property(np_bcast_to(original, dims), zx_array());
+        zx_set(flat, "base", original);
+        zxv_append(iters, flat);
+      }
+      Value out = zx_props("shape", dims, "nd", zx_length(dims), "ndim",
+                           zx_length(dims), "size", np_shape_size(dims), "numiter",
+                           argc, "index", 0, "iters", py_tuple_from_array(iters));
+      zx_set(out, "reset", zxv_bind(np_broadcast_reset, out));
+      zx_set(out, "next", zxv_bind(np_broadcast_step, out));
+      return out;
     }
     for (int i = 0; i < argc; i++) {
       zx_set(arrays, i, np_bcast_to(np_operand(zx_get(args, i)), dims));

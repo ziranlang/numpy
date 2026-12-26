@@ -407,6 +407,10 @@ static void zx_module_init(void) {
   zxv_export("array_str", zxv_bind(np_format, zx("array_str")));
 
   np_constructors = zx_object();
+  Value rec = np_records_namespace();
+  zxv_export("rec", rec);
+  zxv_export("recarray", zx_get(rec, "recarray"));
+
   zxv_export("sqrt", np_ufun(zxv_bind(np_elementwise, zx(NP_SQRT)), 1, zx_null()));
   zxv_export("exp", np_ufun(zxv_bind(np_elementwise, zx(NP_EXP)), 1, zx_null()));
   zxv_export("log", np_ufun(zxv_bind(np_elementwise, zx(NP_LOG)), 1, zx_null()));
