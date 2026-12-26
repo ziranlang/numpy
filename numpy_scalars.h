@@ -29,12 +29,277 @@ static Value np_scalar_raw(Value a, Value args) {
   return nio_raw(a);
 }
 
+/* NumPy 2.2.4 scalar storage. Use the array codecs for ordinary numeric
+ * fields. The Linux extended format is x87 with six unspecified padding bytes;
+ * write zeros there instead of exposing host stack memory. */
+static Value np_extended_bytes(Value v, int complex_value) {
+  Value out = zxv_new_bytes(zx(complex_value ? 32 : 16));
+  for (int i = 0; i < (complex_value ? 2 : 1); i++) {
+    double x = complex_value ? (i ? cimag(np_complex(v)) : creal(np_complex(v)))
+                             : zx_number(v);
+    int e = 0;
+    double fraction = frexp(fabs(x), &e);
+    uint64_t bits = !isfinite(x) ? ((uint64_t)(isnan(x) ? 0xc0 : 0x80) << 56)
+                                 : (uint64_t)ldexp(fraction, 64);
+    int exponent = (!isfinite(x) ? 32767
+                    : x == 0     ? 0
+                                 : e + 16382) |
+                   (signbit(x) ? 32768 : 0);
+    for (int j = 0; j < 8; j++) {
+      zx_set(out, i * 16 + j, (int)((bits >> (8 * j)) & 255));
+    }
+    zx_set(out, i * 16 + 8, exponent & 255);
+    zx_set(out, i * 16 + 9, exponent >> 8);
+  }
+  return out;
+}
+
+static Value np_scalar_storage(Value type, Value v, int date) {
+  if (!zxv_is_number(v) && !zxv_is_string(v) && !py_is_bytes(v) &&
+      !py_absent(zx_get(v, "_swapped"))) {
+    return zx_get(v, "_swapped");
+  }
+  if (date) {
+    type = zx("int64");
+    v = zx_get(v, "_ticks");
+  }
+  if (zx_equal(type, "str")) {
+    Value bytes = zx_array();
+    for (size_t i = 0; i < (size_t)zx_length(v);) {
+      nio_put(bytes, py_string_point(v, &i), 4);
+    }
+    return zxv_new_bytes(bytes);
+  }
+  if (zx_equal(type, "bytes") || zx_equal(type, "void")) {
+    return v;
+  }
+  if (zx_equal(type, "float128") || zx_equal(type, "complex256")) {
+    return np_extended_bytes(v, np_kind(type) == 'c');
+  }
+  return nio_raw(
+      np_make(zx_list(np_cast_one(type, v)), py_tuple_from_array(zx_array()), type));
+}
+
+static void np_pickle_pair(NioPickle *p) {
+  nio_opcode(p, 134);
+  nio_memo(p);
+  nio_opcode(p, 'R');
+  nio_memo(p);
+}
+
+/* Flexible dtypes carry size and alignment, date dtypes add a unit tuple.
+ * Reuse the protocol-2 writer and its Latin-1 byte encoding. */
+static Value np_storage_pickle(Value type, Value v, Value raw, int date) {
+  int k = np_kind(type), n = zx_length(raw), unicode = k == 'U',
+      flex = unicode || k == 'V' || k == 'S';
+  char code[2] = {(char)(date ? (zx_equal(type, "datetime64") ? 'M' : 'm') : k), 0};
+  NioPickle state = {zx_array(), 0, 0, 0}, *p = &state;
+  nio_opcode(p, 128);
+  nio_opcode(p, 2);
+  nio_literal(p, "cnumpy._core.multiarray\nscalar\n");
+  nio_memo(p);
+  nio_literal(p, "cnumpy\ndtype\n");
+  nio_memo(p);
+  nio_pstring(p, nio_utf8(zx_join(code, np_int_text(unicode ? n / 4 : n))));
+  nio_opcode(p, 137);
+  nio_opcode(p, 136);
+  nio_opcode(p, 135);
+  nio_memo(p);
+  nio_opcode(p, 'R');
+  nio_memo(p);
+  nio_opcode(p, '(');
+  nio_pint(p, date ? 4 : 3);
+  nio_pstring(p, nio_utf8(zx(flex && !unicode ? "|" : "<")));
+  nio_literal(p, "NNN");
+  nio_pint(p, flex ? n : -1);
+  nio_pint(p, flex ? (unicode ? 4 : 1) : -1);
+  nio_pint(p, unicode ? 8 : 0);
+  int codec = 0, latin = 0;
+  if (date) {
+    nio_opcode(p, '}');
+    nio_memo(p);
+    nio_opcode(p, '(');
+    codec = p->memo;
+    nio_literal(p, "c_codecs\nencode\n");
+    nio_memo(p);
+    nio_pstring(p, nio_utf8(np_date_unit(v)));
+    latin = p->memo;
+    nio_pstring(p, nio_utf8(zx("latin1")));
+    np_pickle_pair(p);
+    for (int i = 0; i < 3; i++) {
+      nio_pint(p, 1);
+    }
+    nio_opcode(p, 't');
+    nio_memo(p);
+    nio_opcode(p, 134);
+    nio_memo(p);
+  }
+  nio_opcode(p, 't');
+  nio_memo(p);
+  nio_opcode(p, 'b');
+  if (date) {
+    nio_opcode(p, 'h');
+    nio_opcode(p, codec);
+  } else {
+    nio_literal(p, "c_codecs\nencode\n");
+    nio_memo(p);
+  }
+  nio_pstring(p, raw);
+  if (date) {
+    nio_opcode(p, 'h');
+    nio_opcode(p, latin);
+  } else {
+    nio_pstring(p, nio_utf8(zx("latin1")));
+  }
+  np_pickle_pair(p);
+  np_pickle_pair(p);
+  nio_opcode(p, '.');
+  return zxv_new_bytes(p->bytes);
+}
+
+static Value np_storage_data(Value bytes, Value args) {
+  (void)args;
+  return bytes;
+}
+
+static Value np_storage_method(Value op, Value type, Value v, Value rest, int date) {
+  Value bytes = np_scalar_storage(type, v, date);
+  int n = zx_length(bytes);
+  if (zx_equal(op, "data")) {
+    return zx_props("nbytes", n, "itemsize", n, "ndim", 0, "shape",
+                    py_tuple_from_array(zx_array()), "readonly",
+                    zx_bool(!zx_equal(type, "void")), "tobytes",
+                    zxv_bind(np_storage_data, bytes));
+  }
+  if (zx_equal(op, "getfield") || zx_equal(op, "setfield")) {
+    int set = zx_equal(op, "setfield");
+    Value to = nio_name(zx_get(rest, set));
+    int width = np_dtype_bytes(to),
+        offset = zx_length(rest) > set + 1 ? zx_number(zx_get(rest, set + 1)) : 0;
+    if (offset < 0 || offset > n - width) {
+      py_throw("ValueError", "new type plus offset is larger than original type");
+    }
+    if (set) {
+      uint8_t buf[16];
+      nio_encode(buf, to, zx_get(rest, 0), 0);
+      for (int j = 0; j < width; j++) {
+        zx_set(bytes, offset + j, buf[j]);
+      }
+      return zx_null();
+    }
+    return np_tolist(nio_array(bytes, offset, py_tuple_from_array(zx_array()), to, 0),
+                     zx_array());
+  }
+  if (zx_equal(op, "byteswap")) {
+    if (zx_truth(zx_get(rest, 0))) {
+      py_throw("ValueError", "cannot byteswap a scalar in-place");
+    }
+    int width = np_kind(type) == 'c'                                ? n / 2
+                : zx_equal(type, "str")                             ? 4
+                : zx_equal(type, "bytes") || zx_equal(type, "void") ? 1
+                                                                    : n;
+    if (width <= 1) {
+      return v;
+    }
+    Value swapped = zxv_new_bytes(zx(n));
+    for (int i = 0; i < n; i++) {
+      zx_set(swapped, i, zx_get(bytes, i + width - 1 - 2 * (i % width)));
+    }
+    if (np_kind(type) == 'c' && width <= 8) {
+      return np_tolist(nio_array(swapped, 0, py_tuple_from_array(zx_array()), type, 0),
+                       zx_array());
+    }
+    return zx_props("_swapped", swapped, "dtype", zx_get(v, "dtype"));
+  }
+  if (zx_equal(op, "dump") || zx_equal(op, "dumps")) {
+    bytes = np_storage_pickle(type, v, bytes, date);
+  }
+  if (zx_equal(op, "dump") || zx_equal(op, "tofile")) {
+    return nio_write(py_require_arg(rest, zx_length(rest), 0, zx_null(), "file"), bytes,
+                     NULL, 0);
+  }
+  return bytes;
+}
+
+static void np_scalar_ufunc_error(Value op, Value type, Value v, Value rest, int date) {
+  int clip = zx_equal(op, "clip"), delta = zx_equal(type, "timedelta64");
+  const char *name = clip                  ? "clip"
+                     : zx_equal(op, "min") ? "minimum"
+                     : zx_equal(op, "max") ? "maximum"
+                     : delta || zx_equal(op, "prod") || zx_equal(op, "cumprod")
+                         ? "multiply"
+                         : "add";
+  Value dtype;
+  if (date) {
+    dtype = zx_join("dtype('<", delta ? "m" : "M", "8[", np_date_unit(v), "]')");
+    if (!clip) {
+      py_throw_val("UFuncTypeError",
+                   zx_join("ufunc '", name, "' cannot use operands with types ", dtype,
+                           " and ", dtype));
+    }
+    dtype = zx("<class 'numpy.dtypes.DateTime64DType'>");
+  } else {
+    int width = zx_length(v);
+    if (zx_equal(type, "str")) {
+      width = zx_length(np_scalar_storage(type, v, 0)) / 4;
+    }
+    dtype = zx_join("dtype('",
+                    zx_equal(type, "str")     ? "<U"
+                    : zx_equal(type, "bytes") ? "S"
+                                              : "V",
+                    np_int_text(width), "')");
+  }
+  Value types = zx_list(dtype);
+  if (clip) {
+    for (int i = 0; i < 2; i++) {
+      Value arg = zx_get(rest, i);
+      if (!py_absent(arg)) {
+        zxv_append(types,
+                   date ? zx(py_is_float(arg) ? "<class 'numpy.dtypes._PyFloatDType'>"
+                                              : "<class 'numpy.dtypes._PyLongDType'>")
+                        : zx_join("dtype('", np_leaf_type(arg), "')"));
+      }
+    }
+  } else {
+    zxv_append(types, dtype);
+  }
+  py_throw_val("UFuncTypeError",
+               zx_join("ufunc '", name,
+                       "' did not contain a loop with signature matching types (",
+                       zxv_join_items(types, zx(", ")), ") -> None"));
+}
+
+static Value np_record_pprint(Value v) {
+  Value names = zx_get(zx_get(v, "dtype"), "names"), rows = zx_array();
+  int width = 0;
+  if (py_absent(names)) {
+    py_throw("TypeError", "'NoneType' object is not iterable");
+  }
+  for (int i = 0; i < zx_length(names); i++) {
+    if (zx_length(zx_get(names, i)) > width) {
+      width = zx_length(zx_get(names, i));
+    }
+  }
+  for (int i = 0; i < zx_length(names); i++) {
+    Value name = zx_get(names, i), parts = zx_array();
+    for (int j = zx_length(name); j < width; j++) {
+      zxv_append(parts, zx(" "));
+    }
+    zxv_append(rows, zx_join(zxv_join_items(parts, zx("")), name, ": ",
+                             zx_text(zx_get(v, name))));
+  }
+  return zxv_join_items(rows, zx("\n"));
+}
+
 static Value np_scalar_member(Value ctx, Value args) {
   Value owner = zx_get(ctx, 0), op = zx_get(ctx, 1),
         v = py_require_arg(args, zx_length(args), 0, zx_null(), "self");
   Value type = np_scalar_dtype(owner, v), rest = zx_array();
   for (int i = 1; i < zx_length(args); i++) {
     zxv_append(rest, zx_get(args, i));
+  }
+  if (zx_equal(op, "pprint")) {
+    return np_record_pprint(v);
   }
   if (zx_equal(op, "itemset")) {
     py_throw("AttributeError", "`itemset` was removed from scalar types in NumPy 2.0 "
@@ -51,6 +316,126 @@ static Value np_scalar_member(Value ctx, Value args) {
   }
   int date = zx_equal(owner, "datetime64") || zx_equal(owner, "timedelta64");
   int binary = zx_equal(type, "bytes") || zx_equal(type, "void");
+  int delta = zx_equal(owner, "timedelta64"), opaque = zx_equal(type, "void"),
+      text = zx_equal(type, "str"),
+      extended = zx_equal(type, "float128") || zx_equal(type, "complex256");
+  if (((date || binary || text || extended) &&
+       (zx_equal(op, "data") || zx_equal(op, "tobytes") || zx_equal(op, "tostring") ||
+        zx_equal(op, "dump") || zx_equal(op, "dumps") || zx_equal(op, "tofile") ||
+        zx_equal(op, "getfield"))) ||
+      (opaque && zx_equal(op, "setfield")) ||
+      (zx_equal(op, "byteswap") &&
+       (date || binary || text || extended || np_kind(type) == 'c'))) {
+    return np_storage_method(op, type, v, rest, date);
+  }
+  if (date || binary || text) {
+    if (zx_equal(op, "choose")) {
+      py_throw("TypeError", "cannot cast scalar to an integer index");
+    }
+    if (opaque && (zx_equal(op, "argmin") || zx_equal(op, "argmax"))) {
+      py_throw("TypeError", "data type not ordered");
+    }
+    if (date && (zx_equal(op, "item") || zx_equal(op, "tolist"))) {
+      return np_date_item(v, delta);
+    }
+    if (delta) {
+      if (zx_equal(op, "sum") || zx_equal(op, "mean") || zx_equal(op, "numerator")) {
+        return v;
+      }
+      if (zx_equal(op, "denominator")) {
+        return zx(1);
+      }
+      if (zx_equal(op, "is_integer")) {
+        return zx_bool(1);
+      }
+      if (zx_equal(op, "clip")) {
+        double x = zx_number(zx_get(v, "_ticks"));
+        for (int i = 0; i < 2; i++) {
+          Value bound = zx_get(rest, i);
+          if (py_absent(bound)) {
+            continue;
+          }
+          double limit =
+              zx_number(zxv_is_number(bound) ? bound : zx_get(bound, "_ticks"));
+          if (i ? x > limit : x < limit) {
+            x = limit;
+          }
+        }
+        return np_dates(owner, zx_list(x, np_date_unit(v)));
+      }
+      if (zx_equal(op, "cumsum")) {
+        return np_vector_of(zx_list(zx_get(v, "_ticks")), zx_get(v, "dtype"));
+      }
+    }
+    int additive = zx_equal(op, "sum") || zx_equal(op, "mean") ||
+                   zx_equal(op, "cumsum") || zx_equal(op, "std") || zx_equal(op, "var");
+    if (additive && (text || zx_equal(type, "bytes"))) {
+      py_throw("TypeError", "the resolved dtypes are not compatible with add.reduce");
+    }
+    if (additive || zx_equal(op, "prod") || zx_equal(op, "cumprod") ||
+        zx_equal(op, "clip") ||
+        (!date && (zx_equal(op, "max") || zx_equal(op, "min")))) {
+      np_scalar_ufunc_error(op, type, v, rest, date);
+    }
+    if (binary && zx_equal(op, "astype")) {
+      Value target = np_dtype_name(zx_get(rest, 0));
+      if (np_kind(target) == 'U') {
+        return nio_text(v);
+      }
+      if (np_kind(target) == 'S' || np_kind(target) == 'V') {
+        return v;
+      }
+      Value literal = nio_text(v);
+      if (isnan(zx_number(literal))) {
+        py_throw("ValueError", "invalid numeric literal");
+      }
+      return np_cast_one(target, literal);
+    }
+    if ((binary || date) && (zx_equal(op, "fill") || zx_equal(op, "put"))) {
+      Value input = zx_get(rest, zx_equal(op, "put") ? 1 : 0);
+      if (zx_equal(op, "put")) {
+        input = zx_get(np_flat(input), 0);
+      }
+      if (opaque && !py_is_bytes(input)) {
+        py_throw("TypeError", "a bytes-like object is required");
+      }
+      if (zx_equal(op, "put")) {
+        Value indices = np_flat(zx_get(rest, 0));
+        for (int i = 0; i < zx_length(indices); i++) {
+          int pos = np_dim(indices, i);
+          if (pos != 0 && pos != -1) {
+            py_throw("IndexError", "index out of bounds");
+          }
+        }
+      }
+      return zx_null();
+    }
+    if ((binary || date) &&
+        (zx_equal(op, "reshape") || zx_equal(op, "ravel") || zx_equal(op, "flatten") ||
+         zx_equal(op, "repeat") || zx_equal(op, "take") || zx_equal(op, "compress"))) {
+      Value a =
+          np_make(zx_list(date ? zx_get(v, "_ticks") : v),
+                  py_tuple_from_array(zx_array()), date ? zx_get(v, "dtype") : type);
+      return zxv_call(zx_get(a, op), rest);
+    }
+  }
+  if (np_kind(type) == 'c' && zx_equal(op, "clip")) {
+    double complex x = np_complex(v);
+    for (int i = 0; i < 2; i++) {
+      if (py_absent(zx_get(rest, i))) {
+        continue;
+      }
+      double complex b = np_complex(zx_get(rest, i));
+      if (isnan(creal(x)) || isnan(cimag(x))) {
+        break;
+      }
+      int less = creal(x) < creal(b) || (creal(x) == creal(b) && cimag(x) < cimag(b));
+      if (isnan(creal(b)) || isnan(cimag(b)) || (i ? !less : less)) {
+        x = b;
+      }
+    }
+    return np_scalar(type, np_complex_value(x));
+  }
   if (date || binary || zx_equal(type, "str")) {
     if (zx_equal(op, "round")) {
       py_throw("TypeError", "ufunc 'rint' not supported for the input types");
@@ -309,6 +694,9 @@ static void np_bind_scalar_members(Value fn, Value name) {
              zxv_bind(np_string_member, zx_list(key, zx_equal(name, "bytes"))));
     }
   }
+  if (zx_equal(name, "record")) {
+    zx_set(fn, "pprint", zxv_bind(np_scalar_member, zx_list(name, "pprint", 0)));
+  }
   const char *const properties[] = {
       "T",     "base", "data",     "device",  "dtype",        "flags",
       "flat",  "imag", "itemsize", "nbytes",  "ndim",         "real",
@@ -336,7 +724,8 @@ static void np_bind_scalar_members(Value fn, Value name) {
     zx_set(fn, "as_integer_ratio",
            zxv_bind(np_scalar_member, zx_list(name, "as_integer_ratio", 0)));
   }
-  int integer = np_subtype(name, zx("integer")) && !zx_equal(name, "inexact");
+  int integer = zx_equal(name, "timedelta64") ||
+                np_subtype(name, zx("integer")) && !zx_equal(name, "inexact");
   if (integer || zx_equal(name, "signedinteger")) {
     zx_set(
         fn, "numerator",

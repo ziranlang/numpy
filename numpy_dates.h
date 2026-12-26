@@ -171,7 +171,26 @@ static Value np_dates(Value op, Value args) {
     holidays = zx_get(cal, "_holidays");
   }
   if (calendar) {
-    return zx_props("_week", week, "_holidays", holidays, "weekmask",
+    Value days = zx_array();
+    for (int i = 0; i < zx_length(holidays); i++) {
+      int day = np_dim(holidays, i);
+      if (day <= 0 || !zx_truth(zx_get(week, (day - 1) % 7))) {
+        continue;
+      }
+      int pos = zx_length(days), epoch = day - 719163;
+      while (pos && np_dim(days, pos - 1) > epoch) {
+        pos--;
+      }
+      if (pos && np_dim(days, pos - 1) == epoch) {
+        continue;
+      }
+      for (int j = zx_length(days); j > pos; j--) {
+        zx_set(days, j, zx_get(days, j - 1));
+      }
+      zx_set(days, pos, epoch);
+    }
+    return zx_props("holidays", np_vector_of(days, zx("datetime64[D]")), "_week", week,
+                    "_holidays", holidays, "weekmask",
                     np_make(week, py_tuple_from_array(zx_list(7)), zx("bool")));
   }
   if (zxv_is_array(x)) {
@@ -233,4 +252,41 @@ static Value np_dates(Value op, Value args) {
     }
   }
   return np_day(day, zx("D"), np_date_text(day));
+}
+
+static Value np_date_unit(Value v) {
+  Value name = zx_get(zx_get(v, "dtype"), "name");
+  int i = zxv_find(name, zx("["), 0);
+  return i < 0 ? zx("generic") : zxv_units(name, i + 1, zx_length(name) - i - 2);
+}
+
+static Value np_date_item(Value v, int delta) {
+  Value ticks = zx_get(v, "_ticks"), unit = np_date_unit(v);
+  if (zx_equal(zx_get(v, "_text"), "NaT")) {
+    return zx_null();
+  }
+  if (delta) {
+    if (zx_equal(unit, "D") || zx_equal(unit, "W")) {
+      return zx_call(zxv_import("../python-datetime/datetime.c", "timedelta"),
+                     zx_number(ticks) * (zx_equal(unit, "W") ? 7 : 1));
+    }
+    if (zx_equal(unit, "h") || zx_equal(unit, "m") || zx_equal(unit, "s")) {
+      return zx_call(zxv_import("../python-datetime/datetime.c", "timedelta"), 0,
+                     zx_number(ticks) * (zx_equal(unit, "h")   ? 3600
+                                         : zx_equal(unit, "m") ? 60
+                                                               : 1));
+    }
+    if (zx_equal(unit, "ms") || zx_equal(unit, "us")) {
+      return zx_call(zxv_import("../python-datetime/datetime.c", "timedelta"), 0, 0,
+                     zx_number(ticks) * (zx_equal(unit, "ms") ? 1000 : 1));
+    }
+    return ticks;
+  }
+  if (zx_equal(unit, "ns") || zx_equal(unit, "ps") || zx_equal(unit, "fs") ||
+      zx_equal(unit, "as")) {
+    return ticks;
+  }
+  int y, m, d;
+  ziran_ord_to_ymd(zx_number(zx_get(v, "_ordinal")), &y, &m, &d);
+  return zx_call(zxv_import("../python-datetime/datetime.c", "date"), y, m, d);
 }
