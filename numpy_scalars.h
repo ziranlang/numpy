@@ -70,6 +70,12 @@ static Value np_scalar_storage(Value type, Value v, int date) {
     }
     return zxv_new_bytes(bytes);
   }
+  if (zx_equal(type, "void") && !py_absent(zx_get(v, "_record_row"))) {
+    Value row = zx_get(v, "_record_row"), dtype = zx_get(v, "dtype");
+    Value a = zx_props("_data", zx_list(row), "dtype", dtype, "nbytes",
+                       zx_get(dtype, "itemsize"));
+    return np_rec_method(zx_list(a, "tobytes"), zx_array());
+  }
   if (zx_equal(type, "bytes") || zx_equal(type, "void")) {
     return v;
   }
@@ -180,10 +186,28 @@ static Value np_storage_method(Value op, Value type, Value v, Value rest, int da
       py_throw("ValueError", "new type plus offset is larger than original type");
     }
     if (set) {
+      // A standalone void owns its value. Only array-backed records write through.
+      Value row = zx_get(v, "_record_row");
       uint8_t buf[16];
       nio_encode(buf, to, zx_get(rest, 0), 0);
+      if (py_absent(row)) {
+        return zx_null();
+      }
+      np_writeable(zx_get(v, "base"));
       for (int j = 0; j < width; j++) {
         zx_set(bytes, offset + j, buf[j]);
+      }
+      Value types = zx_get(zx_get(v, "dtype"), "_types");
+      for (int col = 0, pos = 0; col < zx_length(types); col++) {
+        Value field = zx_get(types, col);
+        int size = np_word_size(field);
+        if (pos < offset + width && pos + size > offset) {
+          for (int j = 0; j < size; j++) {
+            buf[j] = zx_number(zx_get(bytes, pos + j));
+          }
+          zx_set(row, col, np_unpack(buf, field));
+        }
+        pos += size;
       }
       return zx_null();
     }
@@ -678,8 +702,217 @@ static Value np_string_member(Value ctx, Value args) {
   return binary ? np_units_bytes(result) : result;
 }
 
+static Value np_translation_table(Value args, int binary) {
+  Value from = zx_get(args, 0), to = zx_get(args, 1),
+        out = binary ? zxv_new_bytes(zx(256)) : zx_object();
+  if (binary) {
+    if (!py_is_bytes(from) || !py_is_bytes(to)) {
+      py_throw("TypeError", "expected two bytes arguments");
+    }
+    if (zx_length(from) != zx_length(to)) {
+      py_throw("ValueError", "maketrans arguments must have same length");
+    }
+    for (int i = 0; i < 256; i++) {
+      zx_set(out, i, i);
+    }
+    for (int i = 0; i < zx_length(from); i++) {
+      zx_set(out, zx_get(from, i), zx_get(to, i));
+    }
+  } else if (zx_length(args) == 1) {
+    Value entries = py_map_entries(from);
+    for (int i = 0; i < zx_length(entries); i++) {
+      Value entry = zx_get(entries, i), key = zx_get(entry, 0);
+      if (zxv_is_string(key)) {
+        size_t pos = 0;
+        if (!zx_length(key)) {
+          py_throw("ValueError", "expected one character");
+        }
+        unsigned c = py_string_point(key, &pos);
+        if (pos != (size_t)zx_length(key)) {
+          py_throw("ValueError", "expected one character");
+        }
+        key = zx(c);
+      }
+      zx_set(out, key, zx_get(entry, 1));
+    }
+  } else {
+    size_t a = 0, b = 0;
+    while (a < (size_t)zx_length(from) && b < (size_t)zx_length(to)) {
+      unsigned x = py_string_point(from, &a), y = py_string_point(to, &b);
+      zx_set(out, x, y);
+    }
+    if (a != (size_t)zx_length(from) || b != (size_t)zx_length(to)) {
+      py_throw("ValueError", "maketrans arguments must have same length");
+    }
+    Value del = zx_length(args) > 2 ? zx_get(args, 2) : zx("");
+    for (size_t i = 0; i < (size_t)zx_length(del);) {
+      zx_set(out, py_string_point(del, &i), zx_null());
+    }
+  }
+  return out;
+}
+
+static Value np_translate(Value self, Value table, Value del, int binary) {
+  if (binary && !py_absent(table) && zx_length(table) != 256) {
+    py_throw("ValueError", "translation table must be 256 characters long");
+  }
+  Value out = zx_array();
+  for (size_t i = 0; i < (size_t)zx_length(self);) {
+    unsigned c =
+        binary ? (unsigned)zx_number(zx_get(self, i++)) : py_string_point(self, &i);
+    if (binary && !py_absent(del) && zxv_index(del, zx(c), 0) >= 0) {
+      continue;
+    }
+    Value replacement =
+        py_absent(table) ? zx_undefined() : np_text_lookup(table, zx(c));
+    if (zx_equal(replacement, zx_undefined())) {
+      replacement = zx(c);
+    }
+    if (zx_equal(replacement, zx_null())) {
+      continue;
+    }
+    if (!binary && zxv_is_number(replacement)) {
+      if (zx_number(replacement) < 0 || zx_number(replacement) > 0x10ffff) {
+        py_throw("ValueError", "character mapping out of range");
+      }
+      replacement = py_string_character(zx_number(replacement));
+    }
+    zxv_append(out, replacement);
+  }
+  return binary ? zxv_new_bytes(out) : zxv_join_items(out, zx(""));
+}
+
+static Value np_extra_string(Value ctx, Value args) {
+  Value op = zx_get(ctx, 0),
+        self = py_require_arg(args, zx_length(args), 0, zx_null(), "self"),
+        arg = zx_get(args, 1);
+  int binary = zx_truth(zx_get(ctx, 1));
+  if (zx_equal(op, "maketrans")) {
+    return np_translation_table(args, binary);
+  }
+  if (zx_equal(op, "translate")) {
+    return np_translate(self, arg, zx_get(args, 2), binary);
+  }
+  if (zx_equal(op, "casefold")) {
+    return zx_call(zxv_import("../text/standards.c", "transform"), self, 4);
+  }
+  if (zx_equal(op, "format") || zx_equal(op, "format_map")) {
+    Value rest = zx_array();
+    for (int i = 1; i < zx_length(args); i++) {
+      zxv_append(rest, zx_get(args, i));
+    }
+    return np_brace_format(self, rest, zx_equal(op, "format_map"));
+  }
+  if (zx_equal(op, "join")) {
+    Value items = py_to_array(arg), pieces = zx_array();
+    for (int i = 0; i < zx_length(items); i++) {
+      Value item = zx_get(items, i);
+      if (binary ? !py_is_bytes(item) : !zxv_is_string(item)) {
+        py_throw("TypeError", "invalid sequence item for join");
+      }
+      zxv_append(pieces, binary ? np_byte_units(item) : item);
+    }
+    Value joined = zxv_join_items(pieces, binary ? np_byte_units(self) : self);
+    return binary ? np_units_bytes(joined) : joined;
+  }
+  if (zx_equal(op, "splitlines")) {
+    Value lines =
+        np_split_lines(binary ? np_byte_units(self) : self, zx_truth(arg), binary);
+    return binary ? np_units_bytes(lines) : lines;
+  }
+  if (zx_equal(op, "encode") || zx_equal(op, "decode")) {
+    Value encoding = py_absent(arg)
+                         ? zx("utf-8")
+                         : zx_call(zxv_import("../text/casing.c", "lowercase"), arg);
+    if (zx_equal(encoding, "utf-8") || zx_equal(encoding, "utf8")) {
+      if (!binary) {
+        return nio_utf8(self);
+      }
+      Value text = nio_text(self), back = nio_utf8(text);
+      if (!zx_equal(zx_get(args, 2), "replace")) {
+        for (int i = 0; i < zx_length(self); i++) {
+          if (!zx_equal(zx_get(self, i), zx_get(back, i))) {
+            py_throw("UnicodeDecodeError", "invalid UTF-8 sequence");
+          }
+        }
+      }
+      return text;
+    }
+    int ascii = zx_equal(encoding, "ascii");
+    if (!ascii && !zx_equal(encoding, "latin-1") && !zx_equal(encoding, "latin1")) {
+      py_throw("LookupError", "unknown encoding");
+    }
+    Value units = binary ? np_byte_units(self) : self;
+    for (int i = 0; i < zx_length(units); i++) {
+      if (zx_char_code(units, i) > (ascii ? 127 : 255)) {
+        py_throw(binary ? "UnicodeDecodeError" : "UnicodeEncodeError",
+                 "character out of range");
+      }
+    }
+    return binary ? units : np_units_bytes(units);
+  }
+  if (zx_equal(op, "hex")) {
+    Value parts = zx_array();
+    int group = zx_length(args) > 2 ? zx_number(zx_get(args, 2)) : 1;
+    if (!py_absent(arg) && zx_length(arg) != 1) {
+      py_throw("ValueError", "sep must be length 1");
+    }
+    for (int i = 0; i < zx_length(self); i++) {
+      if (i && !py_absent(arg) && group &&
+          ((group > 0 ? (int)zx_length(self) - i : i) % group == 0)) {
+        zxv_append(parts, np_byte_units(arg));
+      }
+      char digits[2];
+      zx_hex_encode_byte(zx_number(zx_get(self, i)), digits);
+      zxv_append(parts, zxv_string_from_utf8(digits, 2));
+    }
+    return zxv_join_items(parts, zx(""));
+  }
+  if (zx_equal(op, "fromhex")) {
+    Value bytes = zx_array();
+    int high = -1;
+    for (int i = 0; i < zx_length(self); i++) {
+      int c = zx_char_code(self, i);
+      if (high < 0 && (c == 32 || (c >= 9 && c <= 13))) {
+        continue;
+      }
+      int d = zx_hex_digit(c);
+      if (d < 0) {
+        py_throw("ValueError", "non-hexadecimal number found in fromhex");
+      }
+      if (high < 0) {
+        high = d;
+      } else {
+        zxv_append(bytes, zx(high * 16 + d));
+        high = -1;
+      }
+    }
+    if (high >= 0) {
+      py_throw("ValueError", "incomplete hexadecimal byte");
+    }
+    return zxv_new_bytes(bytes);
+  }
+  return np_text_predicate(op, self);
+}
+
 static void np_bind_scalar_members(Value fn, Value name) {
   if (zx_equal(name, "bytes") || zx_equal(name, "str")) {
+    int binary = zx_equal(name, "bytes");
+    const char *const extra[] = {"join",
+                                 "splitlines",
+                                 "maketrans",
+                                 "translate",
+                                 binary ? "decode" : "encode",
+                                 binary ? "hex" : "casefold",
+                                 binary ? "fromhex" : "format",
+                                 "format_map",
+                                 "isdecimal",
+                                 "isnumeric",
+                                 "isidentifier",
+                                 "isprintable"};
+    for (size_t i = 0; i < (binary ? 7 : sizeof(extra) / sizeof(*extra)); i++) {
+      zx_set(fn, extra[i], zxv_bind(np_extra_string, zx_list(extra[i], binary)));
+    }
     const char *const shared[] = {
         "capitalize",   "center",   "count",   "endswith",  "expandtabs",
         "find",         "index",    "isalnum", "isalpha",   "isascii",
@@ -693,6 +926,10 @@ static void np_bind_scalar_members(Value fn, Value name) {
       zx_set(fn, key,
              zxv_bind(np_string_member, zx_list(key, zx_equal(name, "bytes"))));
     }
+  }
+  if (zx_equal(name, "float64")) {
+    zx_set(fn, "hex", zxv_bind(np_float_hex, zx_bool(0)));
+    zx_set(fn, "fromhex", zxv_bind(np_float_hex, zx_bool(1)));
   }
   if (zx_equal(name, "record")) {
     zx_set(fn, "pprint", zxv_bind(np_scalar_member, zx_list(name, "pprint", 0)));
