@@ -206,6 +206,15 @@ static Value np_dtype_order(Value self, Value args) {
 
 static Value np_dtype_descr(Value self, Value args) {
   (void)args;
+  Value names = zx_get(self, "names");
+  if (!py_absent(names)) {
+    Value fields = zx_get(self, "fields"), out = zx_array();
+    for (int j = 0; j < zx_length(names); j++) {
+      Value key = zx_get(names, j), field = zx_get(zx_get(fields, key), 0);
+      zxv_append(out, py_tuple_from_array(zx_list(key, zx_get(field, "str"))));
+    }
+    return out;
+  }
   return zx_list(py_tuple_from_array(zx_list("", zx_get(self, "str"))));
 }
 
@@ -330,8 +339,19 @@ static Value np_fit(Value name, Value v) {
   return np_cast_one(name, v);
 }
 
+static Value np_rec_construct_scalar(Value value, Value dtype);
+
 static Value np_scalar_ctor(Value name, Value args) {
   Value v = zx_length(args) ? zx_get(args, 0) : zx(0);
+  if (zx_equal(name, "record")) {
+    Value kw;
+    int argc = py_split_args(args, &kw);
+    v = py_require_arg(args, argc, 0, kw, "value");
+    Value dtype = py_arg(args, argc, 1, kw, "dtype", zx_null());
+    if (!py_absent(dtype)) {
+      return np_rec_construct_scalar(v, dtype);
+    }
+  }
   if (zx_equal(name, "record") && zxv_is_number(v)) {
     double width = zx_number(v);
     if (width < 0 || width > 2147483647 || floor(width) != width) {

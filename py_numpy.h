@@ -154,6 +154,9 @@ static int np_in_python(void) {
 /* An element of an array of type NAME as the program sees it. */
 static zx_value np_scalar(zx_value name, zx_value value) {
   int kind = zxv_char_code(name, 0);
+  if (kind == 'r' && zxv_is_array(value)) {
+    return py_tuple_from_array(py_list_copy(value));
+  }
   if (np_in_python() && kind == 'f' && zxv_is_number(value)) {
     return zxv_call1(np_float_factory, value);
   }

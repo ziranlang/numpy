@@ -106,6 +106,10 @@ static Value np_settled(Value a) {
 static int np_overlap(Value a, Value b) {
   Value left = np_is_view(a) ? zx_get(a, "_root") : zx_get(a, "_data"),
         right = np_is_view(b) ? zx_get(b, "_root") : zx_get(b, "_data");
+  Value x = zx_get(a, "_column"), y = zx_get(b, "_column");
+  if (!py_absent(x) && !py_absent(y) && !zx_equal(x, y)) {
+    return 0;
+  }
   if (!zx_equal(left, right) || !zx_length(left)) {
     return 0;
   }
@@ -355,13 +359,12 @@ static Value np_getitem(Value self, Value args) {
     if (np_structured(self)) {
       return np_rec_scalar(self, k);
     }
-    if (!py_absent(zx_get(self, "_column"))) {
-      return np_scalar(np_dtype_name(self), zx_get(zx_get(self, "_data"), k));
-    }
+
     Value value = np_is_view(self)
                       ? zx_get(zx_get(self, "_root"), zx_get(zx_get(self, "_at"), k))
                       : zx_get(zx_get(self, "_data"), k);
-    return np_scalar(np_dtype_name(self), value);
+    Value col = zx_get(self, "_column");
+    return np_scalar(np_dtype_name(self), py_absent(col) ? value : zx_get(value, col));
   }
   int copies;
   Value at = np_select(self, key, &shape, &copies);

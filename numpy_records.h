@@ -95,10 +95,17 @@ static Value np_rec_tuple(Value a, Value args) {
   return py_tuple_from_array(py_list_copy(zx_get(a, "_record_row")));
 }
 
+/* A retained scalar addresses its slot even when a whole row is replaced. */
+static Value np_rec_current(Value ctx, Value args) {
+  (void)args;
+  return zx_get(zx_get(zx_get(ctx, 0), "_data"), zx_get(ctx, 1));
+}
+
 static Value np_rec_scalar(Value a, int index) {
-  Value dtype = zx_get(a, "dtype"), row = zx_get(zx_get(a, "_data"), index);
-  Value scalar = zx_props("dtype", dtype, "_record_row", row, "base", a, "itemsize",
-                          zx_get(a, "itemsize"));
+  Value dtype = zx_get(a, "dtype");
+  Value scalar = zx_props("dtype", dtype, "base", a, "itemsize", zx_get(a, "itemsize"));
+  zxv_define_property(scalar, zx("_record_row"),
+                      zx_props("get", zxv_bind(np_rec_current, zx_list(a, index))));
   zx_set(scalar, "__getitem__", zxv_bind(np_rec_scalar_field, scalar));
   zx_set(scalar, "__setitem__", zxv_bind(np_rec_scalar_field, scalar));
   zx_set(scalar, "tolist", zxv_bind(np_rec_tuple, scalar));
@@ -115,10 +122,143 @@ static Value np_rec_copy(Value a, Value rows, Value shape) {
   return np_rec_attach(np_make(data, py_tuple_from_array(shape), dtype), dtype);
 }
 
+/* Sort each axis lane by stable passes from the least significant field.
+ * Fields omitted from order still break ties in declaration order. */
+static Value np_rec_order(Value a, Value op, Value args) {
+  Value kw;
+  int argc = py_split_args(args, &kw), partition = zxv_ends_with(op, zx("partition")),
+      indices = zxv_starts_with(op, zx("arg"));
+  Value dtype = zx_get(a, "dtype"), names = zx_get(dtype, "names"),
+        rows = zx_get(a, "_data"), shape = np_dims(a), out = zx_array(),
+        priority = zx_array();
+  Value order = py_arg(args, argc, partition + 2, kw, "order", zx_null()),
+        ax = py_arg(args, argc, partition, kw, "axis", zx(-1));
+  if (!indices) {
+    np_writeable(a);
+  }
+  if (zxv_is_string(order)) {
+    order = zx_list(order);
+  }
+  if (!py_absent(order)) {
+    for (int i = 0; i < zx_length(order); i++) {
+      Value col = zx(np_rec_index(dtype, zx_get(order, i)));
+      if (zxv_index(priority, col, 0) >= 0) {
+        py_throw("ValueError", "duplicate field in order");
+      }
+      zxv_append(priority, col);
+    }
+  }
+  for (int j = 0; j < zx_length(names); j++) {
+    if (zxv_index(priority, zx(j), 0) < 0) {
+      zxv_append(priority, zx(j));
+    }
+  }
+  if (py_absent(ax)) {
+    shape = zx_list(zx_length(rows));
+  }
+  int axis = py_absent(ax) ? 0 : np_axis(zx_number(ax), zx_length(shape)),
+      width = np_dim(shape, axis), step = np_stride(shape, axis);
+  if (partition && width) {
+    np_axis(zx_number(py_require_arg(args, argc, 0, kw, "kth")), width);
+  }
+  for (int i = 0; width && i < zx_length(rows) / width; i++) {
+    int start = i / step * width * step + i % step;
+    Value at = np_range(width);
+    for (int j = zx_length(priority) - 1; j >= 0; j--) {
+      Value key = zx_array();
+      for (int k = 0; k < width; k++) {
+        zxv_append(key, zx_get(zx_get(rows, start + np_dim(at, k) * step),
+                               zx_get(priority, j)));
+      }
+      at = np_gather(at, np_order(key));
+    }
+    for (int k = 0; k < width; k++) {
+      zx_set(out, start + k * step,
+             indices ? zx_get(at, k) : zx_get(rows, start + np_dim(at, k) * step));
+    }
+  }
+  if (indices) {
+    return np_make(out, py_tuple_from_array(shape), zx("int64"));
+  }
+  for (int i = 0; i < zx_length(rows); i++) {
+    np_put(a, i, zx_get(out, i));
+  }
+  return zx_null();
+}
+
+static Value np_rec_ufunc_error(Value ctx, Value args) {
+  (void)ctx;
+  static Value type;
+  if (!zx_equal(zxv_typeof(type), "function")) {
+    type = zxv_bind(np_rec_ufunc_error, zx_null());
+    zx_set(type, "kind", "UFuncTypeError");
+    zx_set(type, "__name__", "UFuncTypeError");
+  }
+  Value message = zx_get(args, 0);
+  return zx_props("$type", type, "kind", "UFuncTypeError", "args",
+                  py_tuple_from_array(args), "message", message, "__str__",
+                  zxv_bind(np_error_message, message));
+}
+
+/* A structured dtype has no numeric reduction loop. Numeric recarray views
+ * continue to use the ordinary ndarray methods. */
+static Value np_rec_reduction(Value ctx, Value args) {
+  (void)args;
+  Value a = zx_get(ctx, 0), op = zx_get(ctx, 1),
+        descr = zx_get(zx_get(a, "dtype"), "descr"), items = zx_array();
+  if (zx_equal(op, "argmin") || zx_equal(op, "argmax")) {
+    py_throw("TypeError", "data type not ordered");
+  }
+  if (zx_equal(op, "round")) {
+    py_throw(
+        "TypeError",
+        "ufunc 'rint' not supported for the input types, and the inputs could not be "
+        "safely coerced to any supported types according to the casting rule ''safe''");
+  }
+  for (int j = 0; j < zx_length(descr); j++) {
+    Value pair = zx_get(descr, j);
+    zxv_append(items, zx_join("('", zx_get(pair, 0), "', '", zx_get(pair, 1), "')"));
+  }
+  Value type =
+      zx_join("dtype((numpy.record, [", zxv_join_items(items, zx(", ")), "]))");
+  if (zx_equal(op, "all") || zx_equal(op, "any")) {
+    py_throw_val("TypeError",
+                 zx_join("Iterator operand 1 dtype could not be cast from ", type,
+                         " to dtype('bool') according to the rule 'unsafe'"));
+  }
+  const char *name = zx_equal(op, "min")                               ? "minimum"
+                     : zx_equal(op, "max")                             ? "maximum"
+                     : zx_equal(op, "prod") || zx_equal(op, "cumprod") ? "multiply"
+                                                                       : "add";
+  Value message = zx_join("ufunc '", name,
+                          "' did not contain a loop with signature matching types (",
+                          type, ", ", type, ") -> None");
+  zxv_throw(np_rec_ufunc_error(zx_null(), zx_list(message)));
+  return zx_null();
+}
+
 static Value np_rec_method(Value ctx, Value args) {
   Value a = zx_get(ctx, 0), op = zx_get(ctx, 1), dtype = zx_get(a, "dtype"),
         rows = zx_get(a, "_data"), x = zx_get(args, 0), types = zx_get(dtype, "_types");
   int n = zx_length(rows);
+  if (zx_equal(op, "nonzero")) {
+    Value mask = zx_array();
+    for (int i = 0; i < n; i++) {
+      Value row = zx_get(rows, i);
+      int any = 0;
+      for (int j = 0; j < zx_length(types); j++) {
+        if (zx_number(zx_get(row, j)) != 0) {
+          any = 1;
+          break;
+        }
+      }
+      zxv_append(mask, zx_bool(any));
+    }
+    return np_indexing(op, zx_list(np_make(mask, np_dims(a), zx("bool"))));
+  }
+  if (zxv_ends_with(op, zx("sort")) || zxv_ends_with(op, zx("partition"))) {
+    return np_rec_order(a, op, args);
+  }
   if (zx_equal(op, "copy") || zx_equal(op, "flatten")) {
     return np_rec_copy(a, rows, zx_equal(op, "copy") ? np_dims(a) : zx_list(n));
   }
@@ -171,6 +311,9 @@ static Value np_rec_method(Value ctx, Value args) {
   Value indices = np_make(np_range(n), np_dims(a), zx("int64"));
   Value picked = np_method(zx_list(indices, op), args), data = zx_array(),
         at = zx_get(picked, "_data");
+  if (!np_is_array(picked)) {
+    return np_rec_scalar(a, zx_number(picked));
+  }
   for (int i = 0; i < zx_length(at); i++) {
     zxv_append(data, zx_get(rows, zx_get(at, i)));
   }
@@ -185,18 +328,25 @@ static Value np_rec_attach(Value a, Value dtype) {
   }
   zx_set(a, "dtype", dtype);
   zx_set(a, "_records", zx_bool(1));
-  const char *const ops[] = {"copy",    "flatten",  "getfield", "setfield",
-                             "tobytes", "tostring", "tofile",   "byteswap",
-                             "take",    "repeat",   "compress", "diagonal"};
+  const char *const ops[] = {
+      "copy",    "flatten",  "getfield", "setfield",  "tobytes",     "tostring",
+      "tofile",  "byteswap", "take",     "repeat",    "compress",    "diagonal",
+      "nonzero", "sort",     "argsort",  "partition", "argpartition"};
   for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
     zx_set(a, ops[i], zxv_bind(np_rec_method, zx_list(a, ops[i])));
+  }
+  const char *const reductions[] = {"sum",    "prod", "mean",    "max",    "min",
+                                    "std",    "var",  "cumprod", "cumsum", "argmin",
+                                    "argmax", "all",  "any",     "round",  "trace"};
+  for (size_t i = 0; i < sizeof(reductions) / sizeof(reductions[0]); i++) {
+    zx_set(a, reductions[i], zxv_bind(np_rec_reduction, zx_list(a, reductions[i])));
   }
   np_rec_properties(a, dtype);
   return a;
 }
 
 static Value np_rec_dtype(Value specs, Value names, Value columns) {
-  if (!py_absent(zx_get(specs, "_types"))) {
+  if (!py_absent(specs) && !py_absent(zx_get(specs, "_types"))) {
     return specs;
   }
   if (zxv_is_string(specs)) {
@@ -230,6 +380,14 @@ static Value np_rec_dtype(Value specs, Value names, Value columns) {
       py_throw("ValueError", "duplicate field name");
     }
     Value type = np_dtype_name(zxv_is_string(spec) ? py_strip(spec) : spec);
+    if (!zx_equal(type, "bool") && !zx_equal(type, "int8") &&
+        !zx_equal(type, "int16") && !zx_equal(type, "int32") &&
+        !zx_equal(type, "int64") && !zx_equal(type, "uint8") &&
+        !zx_equal(type, "uint16") && !zx_equal(type, "uint32") &&
+        !zx_equal(type, "uint64") && !zx_equal(type, "float16") &&
+        !zx_equal(type, "float32") && !zx_equal(type, "float64")) {
+      py_throw("TypeError", "unsupported record field type");
+    }
     int width = np_word_size(type);
     if (size > 268435455 - width) {
       py_throw("ValueError", "record too large");
@@ -249,20 +407,44 @@ static Value np_rec_dtype(Value specs, Value names, Value columns) {
   return dtype;
 }
 
+static Value np_rec_construct_scalar(Value value, Value spec) {
+  Value dtype = np_rec_dtype(spec, zx_null(), zx_null());
+  Value a = np_rec_attach(np_make(zx_list(np_rec_row(dtype, value)),
+                                  py_tuple_from_array(zx_array()), dtype),
+                          dtype);
+  return np_rec_scalar(a, 0);
+}
+
 static Value np_rec_ctor(Value op, Value args) {
   Value kw;
   int argc = py_split_args(args, &kw);
   int alloc = zx_equal(op, "recarray"), array = zx_equal(op, "array"),
-      cols = zx_equal(op, "fromarrays"), fmt = alloc || array ? 5 : 3;
+      cols = zx_equal(op, "fromarrays"), binary = zx_equal(op, "fromstring"),
+      fmt = alloc || array ? 5
+            : binary       ? 4
+                           : 3;
   Value obj = py_require_arg(args, argc, 0, kw,
-                             alloc   ? "shape"
-                             : array ? "obj"
-                             : cols  ? "arrayList"
-                                     : "recList");
+                             alloc    ? "shape"
+                             : array  ? "obj"
+                             : binary ? "datastring"
+                             : cols   ? "arrayList"
+                                      : "recList");
   Value dtype = py_arg(args, argc, 1, kw, "dtype", zx_null()),
         shape = alloc ? obj : py_arg(args, argc, 2, kw, "shape", zx_null()),
         formats = py_arg(args, argc, fmt, kw, "formats", zx_null()),
         names = py_arg(args, argc, fmt + 1, kw, "names", zx_null());
+  Value aligned = py_arg(args, argc, fmt + (alloc ? 4 : 3), kw, "aligned", zx_bool(0));
+  Value byteorder =
+      py_arg(args, argc, fmt + (alloc ? 3 : 4), kw, "byteorder", zx_null());
+  if (zx_truth(aligned) ||
+      (!py_absent(byteorder) && !zx_equal(byteorder, "<") &&
+       !zx_equal(byteorder, "=")) ||
+      !py_absent(py_arg(args, argc, fmt + 2, kw, "titles", zx_null())) ||
+      ((array || alloc) &&
+       !py_absent(py_arg(args, argc, 4, kw, "strides", zx_null()))) ||
+      (alloc && !zx_equal(py_arg(args, argc, 10, kw, "order", zx("C")), "C"))) {
+    py_throw("TypeError", "expected a packed, native-order record layout");
+  }
   if (!py_absent(dtype)) {
     formats = dtype;
   }
@@ -278,8 +460,8 @@ static Value np_rec_ctor(Value op, Value args) {
     return np_rec_attach(np_reshaped(source, np_dims(source)), zx_get(source, "dtype"));
   }
   Value buffer = alloc ? py_arg(args, argc, 2, kw, "buf", zx_null())
-                 : array && py_is_bytes(obj) ? obj
-                                             : zx_null();
+                 : binary || (array && py_is_bytes(obj)) ? obj
+                                                         : zx_null();
   int empty = alloc || py_absent(obj) || !py_absent(buffer);
   Value columns = zx_null(), rows = zx_array();
   if (!empty) {
@@ -383,7 +565,9 @@ static Value np_rec_ctor(Value op, Value args) {
 
 static Value np_records_namespace(void) {
   Value ctor = zxv_bind(np_rec_ctor, zx("recarray"));
-  Value rec = zx_props("array", zxv_bind(np_rec_ctor, zx("array")), "fromrecords",
+  zx_set(ctor, "_recarray_type", zx_bool(1));
+  Value rec = zx_props("fromstring", zxv_bind(np_rec_ctor, zx("fromstring")), "array",
+                       zxv_bind(np_rec_ctor, zx("array")), "fromrecords",
                        zxv_bind(np_rec_ctor, zx("fromrecords")), "fromarrays",
                        zxv_bind(np_rec_ctor, zx("fromarrays")), "recarray", ctor,
                        "record", np_type_ctor("record"));

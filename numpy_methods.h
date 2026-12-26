@@ -199,6 +199,9 @@ static Value np_method(Value ctx, Value args) {
     return zx_null();
   }
   if (zx_equal(op, "view")) {
+    if (!py_absent(x) && zx_truth(zx_get(x, "_recarray_type"))) {
+      return np_rec_attach(np_view_shape(a, s), zx_get(a, "dtype"));
+    }
     if (py_absent(x) || zx_equal(name, np_dtype_name(x))) {
       return np_view_shape(a, s);
     }
@@ -224,9 +227,8 @@ static Value np_method(Value ctx, Value args) {
     return zx_null();
   }
   if (zx_equal(op, "data")) {
-    Value b = np_bytes(a);
-    return zx_props("nbytes", zx_length(b), "shape", s, "ndim", rank, "itemsize",
-                    np_word_size(name), "readonly",
+    return zx_props("nbytes", zx_get(a, "nbytes"), "shape", s, "ndim", rank, "itemsize",
+                    zx_get(a, "itemsize"), "readonly",
                     zx_bool(zx_truth(zx_get(a, "_readonly"))), "tobytes",
                     zx_get(a, "tobytes"), "tolist", zx_get(a, "tolist"));
   }
