@@ -46,6 +46,7 @@ static void np_writeable(Value a);
 #include "numpy_callable.h"
 #include "numpy_operators.h"
 #include "numpy_scalars.h"
+#include "numpy_ufunc_methods.h"
 
 static Value np_matrix_member(Value ctx, Value args) {
   (void)args;
@@ -494,10 +495,17 @@ static void zx_module_init(void) {
              np_ufun(zxv_bind(np_elementwise, zx(NP_SIGNBIT)), 1, zx_null()));
   zxv_export("iscomplex", zxv_bind(np_elementwise, zx(NP_ISCOMPLEX)));
   zxv_export("isreal", zxv_bind(np_elementwise, zx(NP_ISREAL)));
-  zxv_export("add", np_ufun(zxv_bind(np_elementwise, zx(NP_ADD)), 2, zx(0)));
-  zxv_export("subtract",
-             np_ufun(zxv_bind(np_elementwise, zx(NP_SUBTRACT)), 2, zx_null()));
-  zxv_export("multiply", np_ufun(zxv_bind(np_elementwise, zx(NP_MULTIPLY)), 2, zx(1)));
+  zxv_export(
+      "add",
+      np_binary_ufunc(np_ufun(zxv_bind(np_elementwise, zx(NP_ADD)), 2, zx(0)), NP_ADD));
+  zxv_export(
+      "subtract",
+      np_binary_ufunc(np_ufun(zxv_bind(np_elementwise, zx(NP_SUBTRACT)), 2, zx_null()),
+                      NP_SUBTRACT));
+  zxv_export(
+      "multiply",
+      np_binary_ufunc(np_ufun(zxv_bind(np_elementwise, zx(NP_MULTIPLY)), 2, zx(1)),
+                      NP_MULTIPLY));
   zxv_export("power", np_ufun(zxv_bind(np_elementwise, zx(NP_POWER)), 2, zx_null()));
   zxv_export("pow", np_ufun(zxv_bind(np_elementwise, zx(NP_POWER)), 2, zx_null()));
   zxv_export("float_power",

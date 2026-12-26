@@ -29,14 +29,51 @@ static zx_value la_message(zx_value message, zx_value args) {
   return message;
 }
 
+static Value la_error_method(Value context, Value args) {
+  Value self = zx_get(context, 0), value = zx_get(args, 0);
+  if (zx_truth(zx_get(context, 1))) {
+    if (zx_length(args) != 1 ||
+        (!py_absent(value) && !zx_equal(zx_get(value, "kind"), "traceback"))) {
+      py_throw("TypeError", "__traceback__ must be a traceback or None");
+    }
+    zx_set(self, "__traceback__", value);
+    return self;
+  }
+  if (zx_length(args) != 1 || !zxv_is_string(value)) {
+    py_throw("TypeError", "add_note() requires one string argument");
+  }
+  Value notes = zx_get(self, "__notes__");
+  if (py_absent(notes)) {
+    notes = zx_array();
+    zx_set(self, "__notes__", notes);
+  }
+  zxv_append(notes, value);
+  return zx_null();
+}
+
 static zx_value la_error(zx_value context, zx_value args) {
   (void)context;
   zx_value message = zxv_length(args) == 0   ? zxv_string("")
                      : zxv_length(args) == 1 ? zxv_to_string(la_get(args, 0))
-                                             : zxv_to_string(args);
-  return zxv_record("$type", la_error_type(), "kind", zxv_string("LinAlgError"), "args",
-                    py_tuple_from_array(args), "message", message, "__str__",
-                    zxv_bind(la_message, message));
+                                             : zx("(");
+  if (zx_length(args) > 1) {
+    for (int i = 0; i < zx_length(args); i++) {
+      Value v = la_get(args, i);
+      if (i) {
+        message = zx_join(message, ", ");
+      }
+      message = zxv_is_string(v) ? zx_join(message, "'", v, "'")
+                                 : zx_join(message, zx_text(v));
+    }
+    message = zx_join(message, ")");
+  }
+  Value self = zxv_record("$type", la_error_type(), "kind", zxv_string("LinAlgError"),
+                          "args", py_tuple_from_array(args), "message", message,
+                          "__str__", zxv_bind(la_message, message));
+  zx_set(self, "__traceback__", zx_null());
+  zx_set(self, "add_note", zxv_bind(la_error_method, zx_list(self, 0)));
+  zx_set(self, "with_traceback", zxv_bind(la_error_method, zx_list(self, 1)));
+  return self;
 }
 
 static zx_value la_error_type(void) {

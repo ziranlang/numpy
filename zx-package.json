@@ -8,6 +8,7 @@
     "ziran/math": "ab26586b3a0d455d3e22fcd79219b2863ce64a4a",
     "ziran/python": "7e8288903fc81655bc4d409a2946b3a7fbc45b9e",
     "ziran/python-compression": "e0208eeba3b0ff21c638913b06e881ebdf0e2eec",
+    "ziran/python-datetime": "cc70fcd3e0326f2f8eaa69583b970a029dad8a63",
     "ziran/python-re": "3fcc5a2586db039aebc4687f190b305afff2065e",
     "ziran/statistics": "69a272694848328c1bac24dcf49f5c2627d38511",
     "ziran/time": "3c3536df907e8d25736bb3f279f9fdc40c7947c9",
@@ -49,11 +50,13 @@
       "numpy_poly.h",
       "numpy_reduce.h",
       "numpy_reduce_base.h",
+      "numpy_scalars.h",
       "numpy_shape.h",
       "numpy_signal.h",
       "numpy_text.h",
       "numpy_types.h",
       "numpy_ufunc.h",
+      "numpy_ufunc_methods.h",
       "numpy_view.h",
       "py_numpy.h"
     ]
