@@ -100,3 +100,22 @@ The SDK retains a pinned 605-name inventory at
 and untested names. Its `tests/coverage/numpy/RESEARCH.md` records source and
 license review, reuse decisions, measured runs and remaining gaps. Linux ZX,
 native, browser, CI and package publication are separate verification claims.
+
+### Namespace coverage
+
+The namespace probes exercise selected operations. For example,
+`np.random.RandomState(12345).random_sample(4)` produces four samples using
+`statistics/mt19937.h` and the scalar seed and binary64 conversion in
+`include/numpy_random.h`. `get_include()` returns that SDK-relative C99
+include directory. It does not provide CPython's extension ABI. `ctypeslib`
+models scalar conversions without foreign pointers. `f2py` covers the
+`crackfortran.stripcomma` parser utility only and does not compile Fortran.
+
+`np.ma.array([3, 1, 7], mask=[False, True, False]).compressed()` retains
+`[3, 7]`. Masked reductions operate on the whole array. The `char` and
+`strings` namespaces share Python string methods. Grid indexing reuses
+`arange`, array joins and broadcasting for bounded real slices. `test()` runs
+local array construction and reduction checks. It does not run upstream
+pytest. `show_runtime()` describes the portable target. Inventory coverage
+counts public names exercised, including metadata and error contracts. It
+cannot establish support for every signature, dtype, platform or submodule.

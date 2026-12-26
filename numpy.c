@@ -359,6 +359,8 @@ static Value np_python(Value unused, Value args) {
   return zx_object();
 }
 
+#include "numpy_namespaces.h"
+
 static void zx_module_init(void) {
   np_init_options();
   zxv_export("_python_numeric", zxv_bind(np_python, zx_undefined()));
@@ -407,6 +409,42 @@ static void zx_module_init(void) {
   zxv_export("array_str", zxv_bind(np_format, zx("array_str")));
 
   np_constructors = zx_object();
+  Value core_ns = zx_props("array", zxv_bind(np_array, zx_bool(1)), "asarray",
+                           zxv_bind(np_array, zx_undefined()), "arange",
+                           zxv_bind(np_arange, zx_null()));
+  zxv_export("core", core_ns);
+  Value lib_ns = zx_props("scimath", np_emath_namespace());
+  zxv_export("lib", lib_ns);
+  Value typing_ns = zx_props("NDArray", zx_props("__origin__", np_array_type()));
+  zxv_export("typing", typing_ns);
+  zxv_export("dtypes", np_dtypes_namespace());
+  Value ctypeslib_ns = zx_props("as_ctypes_type", zxv_bind(np_ctype, zx_null()));
+  zxv_export("ctypeslib", ctypeslib_ns);
+  Value f2py_ns = zx_props("crackfortran",
+                           zx_props("stripcomma", zxv_bind(np_strip_comma, zx_null())));
+  zxv_export("f2py", f2py_ns);
+  Value ma_ns = zx_props("array", zxv_bind(np_mask_array, zx_null()), "masked_array",
+                         zxv_bind(np_mask_array, zx_null()));
+  zxv_export("ma", ma_ns);
+  Value random_ns = zx_props("RandomState", zxv_bind(np_random_state, zx_null()));
+  zxv_export("random", random_ns);
+  zxv_export("char", np_strings_namespace());
+  zxv_export("strings", np_strings_namespace());
+  zxv_export("mgrid", np_grid_index(zx("mgrid")));
+  zxv_export("ogrid", np_grid_index(zx("ogrid")));
+  zxv_export("r_", np_grid_index(zx("r_")));
+  zxv_export("c_", np_grid_index(zx("c_")));
+  zxv_export("info", zxv_bind(np_info, zx_null()));
+  zxv_export("show_config", zxv_bind(np_show_config, zx_null()));
+  zxv_export("show_runtime", zxv_bind(np_show_runtime, zx_null()));
+  zxv_export("get_include", zxv_bind(np_include_path, zx_null()));
+  Value testing_ns =
+      zx_props("assert_array_equal", zxv_bind(np_assert_arrays, zx_bool(0)),
+               "assert_allclose", zxv_bind(np_assert_arrays, zx_bool(1)));
+  zxv_export("testing", testing_ns);
+  Value tester = zxv_bind(np_self_test, zx_null());
+  zx_set(tester, "module_name", "numpy");
+  zxv_export("test", tester);
   Value rec = np_records_namespace();
   zxv_export("rec", rec);
   zxv_export("recarray", zx_get(rec, "recarray"));

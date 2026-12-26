@@ -484,6 +484,7 @@ static Value np_type_query(Value op, Value args) {
   Value x = zx_get(args, 0), y = zx_get(args, 1);
   if (zx_equal(op, "isscalar")) {
     return zx_bool(!np_is_array(x) && !zxv_is_array(x) && !py_absent(x) &&
+                   !py_is_map(x) &&
                    !zx_equal(zxv_typeof(zx_get(x, "__iter__")), "function"));
   }
   if (zx_equal(op, "iterable")) {

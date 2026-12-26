@@ -26,6 +26,7 @@
   },
   "hosts": {
     "include": [
+      "include/numpy_random.h",
       "numpy_callable.h",
       "numpy_dates.h",
       "numpy_elementwise.h",
@@ -43,6 +44,7 @@
       "numpy_linalg_svd.h",
       "numpy_linalg_tensor.h",
       "numpy_methods.h",
+      "numpy_namespaces.h",
       "numpy_numeric.h",
       "numpy_operators.h",
       "numpy_options.h",
