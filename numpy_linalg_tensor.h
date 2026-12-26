@@ -340,7 +340,7 @@ static zx_value la_contract(LaTerm *terms, int count, const int *output, int ran
       coord[axes[j]] = pos % sizes[j];
       pos /= sizes[j];
     }
-    double sum = 0, imaginary = 0;
+    double sum = 0, imaginary_sum = 0;
     int nonreal = 0;
     for (int r = 0; r < reduced; r++) {
       pos = r;
@@ -372,10 +372,10 @@ static zx_value la_contract(LaTerm *terms, int count, const int *output, int ran
         }
       }
       sum += val;
-      imaginary += im;
+      imaginary_sum += im;
     }
     if (nonreal) {
-      la_complex_store(data, i, sum + I * imaginary, 1);
+      la_complex_store(data, i, sum + I * imaginary_sum, 1);
     } else {
       la_set(data, i, sum);
     }
