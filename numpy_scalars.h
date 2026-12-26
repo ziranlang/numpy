@@ -686,90 +686,25 @@ static Value np_string_member(Value ctx, Value args) {
     Value arg = zx_get(args, i);
     zxv_append(rest, binary ? np_byte_units(arg) : arg);
   }
+  Value op = zx_get(ctx, 0);
+  if (!binary && zx_char_code(op, 0) == 'i' && zx_char_code(op, 1) == 's') {
+    if (zx_length(rest)) {
+      py_throw("TypeError", "text predicates take no arguments");
+    }
+    return py_text_predicate(op, self);
+  }
+  if (!binary &&
+      (zx_equal(op, "title") || zx_equal(op, "capitalize") || zx_equal(op, "lower") ||
+       zx_equal(op, "upper") || zx_equal(op, "swapcase"))) {
+    if (zx_length(rest)) {
+      py_throw("TypeError", "case conversions take no arguments");
+    }
+    return py_text_case(op, self);
+  }
   Value fn = zxv_import("../python/string_methods.c", "method");
   Value result = zx_call(fn, binary ? np_byte_units(self) : self, zx_get(ctx, 0), rest,
                          zx_bool(binary));
   return binary ? np_units_bytes(result) : result;
-}
-
-static Value np_translation_table(Value args, int binary) {
-  Value from = zx_get(args, 0), to = zx_get(args, 1),
-        out = binary ? zxv_new_bytes(zx(256)) : zx_object();
-  if (binary) {
-    if (!py_is_bytes(from) || !py_is_bytes(to)) {
-      py_throw("TypeError", "expected two bytes arguments");
-    }
-    if (zx_length(from) != zx_length(to)) {
-      py_throw("ValueError", "maketrans arguments must have same length");
-    }
-    for (int i = 0; i < 256; i++) {
-      zx_set(out, i, i);
-    }
-    for (int i = 0; i < zx_length(from); i++) {
-      zx_set(out, zx_get(from, i), zx_get(to, i));
-    }
-  } else if (zx_length(args) == 1) {
-    Value entries = py_map_entries(from);
-    for (int i = 0; i < zx_length(entries); i++) {
-      Value entry = zx_get(entries, i), key = zx_get(entry, 0);
-      if (zxv_is_string(key)) {
-        size_t pos = 0;
-        if (!zx_length(key)) {
-          py_throw("ValueError", "expected one character");
-        }
-        unsigned c = py_string_point(key, &pos);
-        if (pos != (size_t)zx_length(key)) {
-          py_throw("ValueError", "expected one character");
-        }
-        key = zx(c);
-      }
-      zx_set(out, key, zx_get(entry, 1));
-    }
-  } else {
-    size_t a = 0, b = 0;
-    while (a < (size_t)zx_length(from) && b < (size_t)zx_length(to)) {
-      unsigned x = py_string_point(from, &a), y = py_string_point(to, &b);
-      zx_set(out, x, y);
-    }
-    if (a != (size_t)zx_length(from) || b != (size_t)zx_length(to)) {
-      py_throw("ValueError", "maketrans arguments must have same length");
-    }
-    Value del = zx_length(args) > 2 ? zx_get(args, 2) : zx("");
-    for (size_t i = 0; i < (size_t)zx_length(del);) {
-      zx_set(out, py_string_point(del, &i), zx_null());
-    }
-  }
-  return out;
-}
-
-static Value np_translate(Value self, Value table, Value del, int binary) {
-  if (binary && !py_absent(table) && zx_length(table) != 256) {
-    py_throw("ValueError", "translation table must be 256 characters long");
-  }
-  Value out = zx_array();
-  for (size_t i = 0; i < (size_t)zx_length(self);) {
-    unsigned c =
-        binary ? (unsigned)zx_number(zx_get(self, i++)) : py_string_point(self, &i);
-    if (binary && !py_absent(del) && zxv_index(del, zx(c), 0) >= 0) {
-      continue;
-    }
-    Value replacement =
-        py_absent(table) ? zx_undefined() : np_text_lookup(table, zx(c));
-    if (zx_equal(replacement, zx_undefined())) {
-      replacement = zx(c);
-    }
-    if (zx_equal(replacement, zx_null())) {
-      continue;
-    }
-    if (!binary && zxv_is_number(replacement)) {
-      if (zx_number(replacement) < 0 || zx_number(replacement) > 0x10ffff) {
-        py_throw("ValueError", "character mapping out of range");
-      }
-      replacement = py_string_character(zx_number(replacement));
-    }
-    zxv_append(out, replacement);
-  }
-  return binary ? zxv_new_bytes(out) : zxv_join_items(out, zx(""));
 }
 
 static Value np_extra_string(Value ctx, Value args) {
@@ -778,20 +713,20 @@ static Value np_extra_string(Value ctx, Value args) {
         arg = zx_get(args, 1);
   int binary = zx_truth(zx_get(ctx, 1));
   if (zx_equal(op, "maketrans")) {
-    return np_translation_table(args, binary);
+    return py_translation_table(args, binary);
   }
   if (zx_equal(op, "translate")) {
-    return np_translate(self, arg, zx_get(args, 2), binary);
+    return py_translate(self, arg, zx_get(args, 2), binary);
   }
   if (zx_equal(op, "casefold")) {
-    return zx_call(zxv_import("../text/standards.c", "transform"), self, 4);
+    return py_text_case(op, self);
   }
   if (zx_equal(op, "format") || zx_equal(op, "format_map")) {
     Value rest = zx_array();
     for (int i = 1; i < zx_length(args); i++) {
       zxv_append(rest, zx_get(args, i));
     }
-    return np_brace_format(self, rest, zx_equal(op, "format_map"));
+    return py_brace_format(self, rest, zx_equal(op, "format_map"));
   }
   if (zx_equal(op, "join")) {
     Value items = py_to_array(arg), pieces = zx_array();
@@ -807,7 +742,7 @@ static Value np_extra_string(Value ctx, Value args) {
   }
   if (zx_equal(op, "splitlines")) {
     Value lines =
-        np_split_lines(binary ? np_byte_units(self) : self, zx_truth(arg), binary);
+        py_split_lines(binary ? np_byte_units(self) : self, zx_truth(arg), binary);
     return binary ? np_units_bytes(lines) : lines;
   }
   if (zx_equal(op, "encode") || zx_equal(op, "decode")) {
@@ -882,7 +817,7 @@ static Value np_extra_string(Value ctx, Value args) {
     }
     return zxv_new_bytes(bytes);
   }
-  return np_text_predicate(op, self);
+  return py_text_predicate(op, self);
 }
 
 static void np_bind_scalar_members(Value fn, Value name) {
