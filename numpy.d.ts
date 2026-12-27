@@ -442,7 +442,7 @@ export declare function size(...args: any[]): any;
 
 export declare function shape(...args: any[]): any;
 
-export declare function ndarray(...args: any[]): any;
+export declare const ndarray: any;
 
 export declare function isfortran(...args: any[]): any;
 
@@ -513,6 +513,7 @@ export declare const inexact: any;
 export declare const signedinteger: any;
 export declare const unsignedinteger: any;
 export declare const integer: any;
+export declare const record: any;
 declare const _kw_void: any;
 export { _kw_void as void };
 export declare const str_: any;
@@ -699,6 +700,33 @@ export declare const sin: any;
 export declare const log: any;
 export declare const exp: any;
 export declare const sqrt: any;
+export declare const recarray: any;
+export declare const rec: any;
+export declare const test: any;
+export declare const testing: any;
+
+export declare function get_include(...args: any[]): any;
+
+export declare function show_runtime(...args: any[]): any;
+
+export declare function show_config(...args: any[]): any;
+
+export declare function info(...args: any[]): any;
+
+export declare const c_: any;
+export declare const r_: any;
+export declare const ogrid: any;
+export declare const mgrid: any;
+export declare const strings: any;
+export declare const char: any;
+export declare const random: any;
+export declare const ma: any;
+export declare const f2py: any;
+export declare const ctypeslib: any;
+export declare const dtypes: any;
+export declare const typing: any;
+export declare const lib: any;
+export declare const core: any;
 
 export declare function array_str(...args: any[]): any;
 
@@ -748,10 +776,8 @@ export declare function datetime_as_string(...args: any[]): any;
 
 export declare function datetime_data(...args: any[]): any;
 
-export declare function timedelta64(...args: any[]): any;
-
-export declare function datetime64(...args: any[]): any;
-
+export declare const timedelta64: any;
+export declare const datetime64: any;
 export declare const polynomial: any;
 
 export declare function roots(...args: any[]): any;
@@ -798,3 +824,5 @@ export declare function savez(...args: any[]): any;
 export declare function load(...args: any[]): any;
 
 export declare function save(...args: any[]): any;
+
+export declare function _python_numeric(...args: any[]): any;
