@@ -6,11 +6,11 @@
   "dependencies": {
     "ziran/bytes": "c4f58ca2c8ae17dc8f2f0b802d8868a25685c79c",
     "ziran/math": "92635e06ff0870a07d7660f1e4e74aaa9297b2c5",
-    "ziran/python": "76b15b9b47f3b3c728d69193d1f89e059683e961",
-    "ziran/python-compression": "c0728e31a9ce49f8ed1ae31bc7674c164b1da9d2",
-    "ziran/python-datetime": "e73ebc22fc6cc42370b9b5481cb5e2488bffaad3",
-    "ziran/python-re": "9408b6be11f2fcec776df3e19580efd08a2d0180",
-    "ziran/python-string": "1ea64f4c741a0f215608778f1c96edff34f02337",
+    "ziran/python": "bc3b4235bfc0b9180c3ec4444a042a2e1f6a75c2",
+    "ziran/python-compression": "381e6f25f7c9824f5cf2643f0b5a024fc19c3d78",
+    "ziran/python-datetime": "158d84fe5593435ce090c542b87cb86f83bd86e0",
+    "ziran/python-re": "28f5cb8426f21de1a2a67af2388a79832f2b8dad",
+    "ziran/python-string": "e0f5b3df1f000cb21d48fa50358e230626ec370e",
     "ziran/statistics": "82a61972596950c05384da79278e3ba83dd0d4b1",
     "ziran/time": "e693153b6c90eba7c059a03d75d999e2f26265d8",
     "ziran/text": "22cd27196261afe2d3bc5515da2979d1e23b197e"
