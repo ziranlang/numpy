@@ -96,7 +96,7 @@ Allocation behavior beyond the measured partial-consumption inputs remains
 unverified.
 
 The SDK retains a pinned 605-name inventory at
-[NumPy coverage](https://ziran-lang.org/coverage/numpy), including unsupported
+[NumPy coverage](https://ziran.run/coverage/numpy), including unsupported
 and untested names. Its `tests/coverage/numpy/RESEARCH.md` records source and
 license review, reuse decisions, measured runs and remaining gaps. Linux ZX,
 native, browser, CI and package publication are separate verification claims.
