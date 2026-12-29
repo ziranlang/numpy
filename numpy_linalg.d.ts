@@ -1,64 +1,35 @@
 // Generated from the ZX01 image descriptor table.
-export declare function vecdot(...args: any[]): any;
-
-export declare function matrix_transpose(...args: any[]): any;
-
-export declare function matmul(...args: any[]): any;
-
-export declare function vector_norm(...args: any[]): any;
-
-export declare function trace(...args: any[]): any;
-
-export declare function tensorsolve(...args: any[]): any;
-
-export declare function tensorinv(...args: any[]): any;
-
-export declare function tensordot(...args: any[]): any;
-
-export declare function svdvals(...args: any[]): any;
-
-export declare function svd(...args: any[]): any;
-
-export declare function slogdet(...args: any[]): any;
-
-export declare function qr(...args: any[]): any;
-
-export declare function pinv(...args: any[]): any;
-
-export declare function outer(...args: any[]): any;
-
-export declare function multi_dot(...args: any[]): any;
-
-export declare function matrix_rank(...args: any[]): any;
-
-export declare function matrix_power(...args: any[]): any;
-
-export declare function matrix_norm(...args: any[]): any;
-
-export declare function lstsq(...args: any[]): any;
-
-export declare function eigvalsh(...args: any[]): any;
-
-export declare function eigvals(...args: any[]): any;
-
-export declare function eigh(...args: any[]): any;
-
-export declare function eig(...args: any[]): any;
-
-export declare function diagonal(...args: any[]): any;
-
-export declare function cross(...args: any[]): any;
-
-export declare function cond(...args: any[]): any;
-
-export declare function cholesky(...args: any[]): any;
-
+export declare const vecdot: any;
+export declare const matrix_transpose: any;
+export declare const matmul: any;
+export declare const vector_norm: any;
+export declare const trace: any;
+export declare const tensorsolve: any;
+export declare const tensorinv: any;
+export declare const tensordot: any;
+export declare const svdvals: any;
+export declare const svd: any;
+export declare const slogdet: any;
+export declare const qr: any;
+export declare const pinv: any;
+export declare const outer: any;
+export declare const multi_dot: any;
+export declare const matrix_rank: any;
+export declare const matrix_power: any;
+export declare const matrix_norm: any;
+export declare const lstsq: any;
+export declare const eigvalsh: any;
+export declare const eigvals: any;
+export declare const eigh: any;
+export declare const eig: any;
+export declare const diagonal: any;
+export declare const cross: any;
+export declare const cond: any;
+export declare const cholesky: any;
 export declare const LinAlgError: any;
+export declare const solve: any;
+export declare const inv: any;
+export declare const det: any;
+export declare const norm: any;
 
-export declare function solve(...args: any[]): any;
-
-export declare function inv(...args: any[]): any;
-
-export declare function det(...args: any[]): any;
-
-export declare function norm(...args: any[]): any;
+export declare function _python_numeric(...args: any[]): any;
